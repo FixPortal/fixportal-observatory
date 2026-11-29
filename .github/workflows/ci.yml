@@ -79,12 +79,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # No dotnet-version: setup-dotnet installs from global.json, the single SDK pin.
-      - uses: actions/setup-dotnet@v6
-
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+
+      # No dotnet-version: setup-dotnet installs from global.json, the single SDK pin.
+      - uses: actions/setup-dotnet@v6
 
       - name: Restore local tools
         run: dotnet tool restore
@@ -133,6 +133,9 @@ jobs:
 
       - name: Restore local tools
         run: dotnet tool restore
+
+      - name: Check C# formatting
+        run: dotnet csharpier check .
 
       - name: Restore
         run: dotnet restore AiObservatory.slnx
