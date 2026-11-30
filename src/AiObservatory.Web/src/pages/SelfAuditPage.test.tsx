@@ -359,7 +359,9 @@ test('machine credentials appear once, can be dismissed, rotated and revoked wit
   await user.click(screen.getByRole('button', { name: 'Rotate credential' }))
   expect(await screen.findByText('one-time-secret')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Revoke credential' }))
-  await waitFor(() => expect(screen.queryByText('one-time-secret')).not.toBeInTheDocument())
+  await waitFor(() => {
+    expect(screen.queryByText('one-time-secret')).not.toBeInTheDocument()
+  })
 })
 
 test('viewer share authority with an Entra session offers sanitized reports while hiding privileged actions', async () => {

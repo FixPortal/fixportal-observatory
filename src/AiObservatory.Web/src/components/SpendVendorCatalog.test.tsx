@@ -255,9 +255,9 @@ describe('SpendVendorCatalog', () => {
     fireEvent.change(screen.getByLabelText(/display name/i), { target: { value: 'X' } })
     fireEvent.click(screen.getByRole('button', { name: /add vendor/i }))
 
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(/slug of 60 characters/),
-    )
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/slug of 60 characters/)
+    })
   })
 
   it('archives a live vendor', async () => {

@@ -91,9 +91,9 @@ describe('SpendCategoryCatalog', () => {
     fireEvent.change(screen.getByLabelText(/display name/i), { target: { value: 'Credits' } })
     fireEvent.click(screen.getByRole('button', { name: /add category/i }))
 
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent('Category key already exists: credits'),
-    )
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Category key already exists: credits')
+    })
   })
 
   it('archives a live category', async () => {
