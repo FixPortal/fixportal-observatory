@@ -51,10 +51,17 @@ export default defineConfig({
       output: {
         // Split the react/query vendor out of the app chunk for cacheability.
         // recharts is lazily imported, so it lands in its own async chunk anyway.
-        manualChunks(id: string) {
-          if (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react-vendor'
-          if (/node_modules[\\/]@tanstack[\\/]/.test(id)) return 'react-vendor'
-          return undefined
+        codeSplitting: {
+          groups: [
+            {
+              name(id: string) {
+                if (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id))
+                  return 'react-vendor'
+                if (/node_modules[\\/]@tanstack[\\/]/.test(id)) return 'react-vendor'
+                return null
+              },
+            },
+          ],
         },
       },
     },
