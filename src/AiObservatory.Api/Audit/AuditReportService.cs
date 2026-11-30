@@ -26,7 +26,8 @@ public sealed class AuditReportService(
             // The writer validates capture membership and recomputes the recorded result's binding.
             // Do that expensive validation once, after checking the retained byte identities.
             var bundle = ReadDetached(materialized);
-            await AuditBundleWriter.WriteAsync(destination, bundle, ct, stage => diagnostics?.Start(
+            await AuditBundleWriter.WriteAsync(destination, bundle, ct, stage =>
+                diagnostics?.Start(
                     stage switch
                     {
                         AuditBundleWriteStage.Validation => "validation",
@@ -34,7 +35,8 @@ public sealed class AuditReportService(
                         AuditBundleWriteStage.ZipWrite => "zip_write",
                         _ => throw new ArgumentOutOfRangeException(nameof(stage)),
                     }
-                ));
+                )
+            );
             diagnostics?.Complete();
         }
         catch (Exception error)

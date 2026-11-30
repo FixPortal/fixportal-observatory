@@ -748,48 +748,48 @@ public class UsageMigrationTests : IAsyncLifetime
             new object[]
             {
                 """
-                    INSERT INTO "Subscriptions" ("Id", "Provider", "Name", "CostAmount", "Currency", "BillingInterval", "BillingDay", "ActiveFrom")
-                    VALUES ('60000000-0000-0000-0000-000000000001', 'Google', 'Bad billing day', 1, 'GBP', 'Monthly', 32, '2026-01-01')
-                    """,
+                INSERT INTO "Subscriptions" ("Id", "Provider", "Name", "CostAmount", "Currency", "BillingInterval", "BillingDay", "ActiveFrom")
+                VALUES ('60000000-0000-0000-0000-000000000001', 'Google', 'Bad billing day', 1, 'GBP', 'Monthly', 32, '2026-01-01')
+                """,
                 """
-                    DELETE FROM "Subscriptions" WHERE "Id" = '60000000-0000-0000-0000-000000000001'
-                    """,
+                DELETE FROM "Subscriptions" WHERE "Id" = '60000000-0000-0000-0000-000000000001'
+                """,
                 "CK_Subscription_BillingDay_Valid",
             },
             new object[]
             {
                 """
-                    INSERT INTO "SpendEntries" ("Id", "OccurredOn", "VendorId", "CategoryId", "Amount", "Currency", "AmountGbp", "FxRate", "Source", "RecordedAt")
-                    SELECT '60000000-0000-0000-0000-000000000002', '2026-08-01',
-                           (SELECT "Id" FROM "SpendVendors" WHERE "Key" = 'github-actions'),
-                           (SELECT "Id" FROM "SpendCategories" WHERE "Key" = 'ci'),
-                           1, 'usd', 1, 1, 'Portal', '2026-08-31T00:00:00Z'
-                    """,
+                INSERT INTO "SpendEntries" ("Id", "OccurredOn", "VendorId", "CategoryId", "Amount", "Currency", "AmountGbp", "FxRate", "Source", "RecordedAt")
+                SELECT '60000000-0000-0000-0000-000000000002', '2026-08-01',
+                       (SELECT "Id" FROM "SpendVendors" WHERE "Key" = 'github-actions'),
+                       (SELECT "Id" FROM "SpendCategories" WHERE "Key" = 'ci'),
+                       1, 'usd', 1, 1, 'Portal', '2026-08-31T00:00:00Z'
+                """,
                 """
-                    DELETE FROM "SpendEntries" WHERE "Id" = '60000000-0000-0000-0000-000000000002'
-                    """,
+                DELETE FROM "SpendEntries" WHERE "Id" = '60000000-0000-0000-0000-000000000002'
+                """,
                 "CK_SpendEntry_Currency_Normalized",
             },
             new object[]
             {
                 """
-                    INSERT INTO "NotificationSettings" ("Id", "UpdatedAt")
-                    VALUES ('33333333-3333-3333-3333-333333333399', '2026-08-31T00:00:00Z')
-                    """,
+                INSERT INTO "NotificationSettings" ("Id", "UpdatedAt")
+                VALUES ('33333333-3333-3333-3333-333333333399', '2026-08-31T00:00:00Z')
+                """,
                 """
-                    DELETE FROM "NotificationSettings" WHERE "Id" = '33333333-3333-3333-3333-333333333399'
-                    """,
+                DELETE FROM "NotificationSettings" WHERE "Id" = '33333333-3333-3333-3333-333333333399'
+                """,
                 "CK_NotificationSettings_Singleton",
             },
             new object[]
             {
                 """
-                    INSERT INTO "DailyAggregates" ("Date", "Provider", "Model", "InputTokens", "OutputTokens", "CacheReadTokens", "CacheWriteTokens", "CacheWrite1hTokens", "CostUsd", "RequestCount", "UnknownCacheSavingsCount")
-                    VALUES ('2026-08-31', 'OpenAI', 'gpt-5.4', 1, 1, 0, 0, 0, 1, 1, -1)
-                    """,
+                INSERT INTO "DailyAggregates" ("Date", "Provider", "Model", "InputTokens", "OutputTokens", "CacheReadTokens", "CacheWriteTokens", "CacheWrite1hTokens", "CostUsd", "RequestCount", "UnknownCacheSavingsCount")
+                VALUES ('2026-08-31', 'OpenAI', 'gpt-5.4', 1, 1, 0, 0, 0, 1, 1, -1)
+                """,
                 """
-                    DELETE FROM "DailyAggregates" WHERE "Date" = '2026-08-31' AND "Provider" = 'OpenAI' AND "Model" = 'gpt-5.4'
-                    """,
+                DELETE FROM "DailyAggregates" WHERE "Date" = '2026-08-31' AND "Provider" = 'OpenAI' AND "Model" = 'gpt-5.4'
+                """,
                 "CK_DailyAggregate_UnknownCacheSavingsCount_NonNegative",
             },
         };
@@ -833,23 +833,23 @@ public class UsageMigrationTests : IAsyncLifetime
             new object[]
             {
                 """
-                    INSERT INTO "UsageEvents" ("Id", "Provider", "OccurredAt", "IngestedAt", "InputTokens", "OutputTokens", "CostUsd", "RawPayload", "SourceId", "SourceKind", "UsageScope", "CostBasis", "ObservedAt")
-                    VALUES ('60000000-0000-0000-0000-000000000003', 'OpenAI', '2026-08-31T00:30:00Z', '2026-08-31T00:30:00Z', 1, 1, 5, jsonb_build_object(), 'openai-usage-api', 'ProviderApi', 'Api', 'None', '2026-08-31T00:30:00Z')
-                    """,
+                INSERT INTO "UsageEvents" ("Id", "Provider", "OccurredAt", "IngestedAt", "InputTokens", "OutputTokens", "CostUsd", "RawPayload", "SourceId", "SourceKind", "UsageScope", "CostBasis", "ObservedAt")
+                VALUES ('60000000-0000-0000-0000-000000000003', 'OpenAI', '2026-08-31T00:30:00Z', '2026-08-31T00:30:00Z', 1, 1, 5, jsonb_build_object(), 'openai-usage-api', 'ProviderApi', 'Api', 'None', '2026-08-31T00:30:00Z')
+                """,
                 """
-                    DELETE FROM "UsageEvents" WHERE "Id" = '60000000-0000-0000-0000-000000000003'
-                    """,
+                DELETE FROM "UsageEvents" WHERE "Id" = '60000000-0000-0000-0000-000000000003'
+                """,
                 "CK_UsageEvent_NoneCostBasis_NoCost",
             },
             new object[]
             {
                 """
-                    INSERT INTO "BillingObservations" ("Id", "ProviderKey", "SourceId", "SourceKind", "UsageScope", "CostBasis", "ObservationKey", "OccurredOn", "Currency", "GrossAmount", "CreditAmount", "NetAmount", "RawPayload", "ObservedAt")
-                    VALUES ('60000000-0000-0000-0000-000000000004', 'openai', 'openai-costs-api', 'ProviderApi', 'Api', 'Billed', '2026-08:positive-credit', '2026-08-01', 'USD', 8, 2, 10, jsonb_build_object(), '2026-08-31T00:00:00Z')
-                    """,
+                INSERT INTO "BillingObservations" ("Id", "ProviderKey", "SourceId", "SourceKind", "UsageScope", "CostBasis", "ObservationKey", "OccurredOn", "Currency", "GrossAmount", "CreditAmount", "NetAmount", "RawPayload", "ObservedAt")
+                VALUES ('60000000-0000-0000-0000-000000000004', 'openai', 'openai-costs-api', 'ProviderApi', 'Api', 'Billed', '2026-08:positive-credit', '2026-08-01', 'USD', 8, 2, 10, jsonb_build_object(), '2026-08-31T00:00:00Z')
+                """,
                 """
-                    DELETE FROM "BillingObservations" WHERE "Id" = '60000000-0000-0000-0000-000000000004'
-                    """,
+                DELETE FROM "BillingObservations" WHERE "Id" = '60000000-0000-0000-0000-000000000004'
+                """,
                 "CK_BillingObservation_Credit_Sign",
             },
         };
