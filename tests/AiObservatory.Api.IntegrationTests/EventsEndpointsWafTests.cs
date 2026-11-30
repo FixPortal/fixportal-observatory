@@ -1107,7 +1107,9 @@ public class EventsEndpointsWafTests(FixedClockApiFactory fixture)
                 },
                 TestContext.Current.CancellationToken
             )
-        ).StatusCode.Should().Be(HttpStatusCode.Created);
+        )
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created);
         var zeroKey = $"codex:zero:{Guid.NewGuid():N}";
         (
             await client.PostAsJsonAsync(
@@ -1134,7 +1136,9 @@ public class EventsEndpointsWafTests(FixedClockApiFactory fixture)
                 },
                 TestContext.Current.CancellationToken
             )
-        ).StatusCode.Should().Be(HttpStatusCode.Created);
+        )
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created);
         var thoughtOnlyKey = $"codex:thought-only:{Guid.NewGuid():N}";
         (
             await client.PostAsJsonAsync(
@@ -1161,7 +1165,9 @@ public class EventsEndpointsWafTests(FixedClockApiFactory fixture)
                 },
                 TestContext.Current.CancellationToken
             )
-        ).StatusCode.Should().Be(HttpStatusCode.Created);
+        )
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created);
 
         var response = await client.GetAsync(
             $"/api/events/local-snapshots?sourceId={UsageSourceIds.CodexLocal}",

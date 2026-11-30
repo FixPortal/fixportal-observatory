@@ -88,7 +88,9 @@ public class SweepStatusWafTests(AiObservatoryApiFactory factory) : IClassFixtur
                 },
                 ct
             )
-        ).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        )
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NoContent);
         var held = await StatusRowAsync(client);
         held.TryGetProperty("heldFiles", out var heldFiles).Should().BeTrue("the status row carries heldFiles");
         heldFiles.GetInt32().Should().Be(3);

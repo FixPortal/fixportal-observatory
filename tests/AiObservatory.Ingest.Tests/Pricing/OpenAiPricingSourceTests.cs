@@ -347,7 +347,8 @@ public sealed class OpenAiPricingSourceTests
         );
 
     private static string RemoveContextLane(string document, string processing, string model, string context) =>
-        MutateTable(document, processing, lines => lines
+        MutateTable(document, processing, lines =>
+            lines
                 .Select(line =>
                 {
                     if (!line.StartsWith($"| {model}", StringComparison.Ordinal))
@@ -364,7 +365,8 @@ public sealed class OpenAiPricingSourceTests
 
                     return string.Join('|', cells);
                 })
-                .ToArray());
+                .ToArray()
+        );
 
     private static string MutateTable(string document, string processing, Func<string[], string[]> mutation)
     {
