@@ -52,6 +52,12 @@ updates:
       # Microsoft.OpenApi 3.x (a later .NET 10 SDK / ASP.NET Core bump).
       - dependency-name: "Microsoft.OpenApi"
         update-types: ["version-update:semver-major"]
+      # The estate stays on .NET 10 (global.json 10.0.404). EF Core 11 and the
+      # Npgsql 11 family target net11.0; revisit at a deliberate .NET 11 move.
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -67,6 +73,10 @@ updates:
       github-actions:
         patterns:
           - "*"
+    ignore:
+      # trufflehog is pinned only inside the canonical secret-sweep.yml, which is
+      # re-synced verbatim from fixportal-agents-skills; bumps land there, not here.
+      - dependency-name: "trufflesecurity/trufflehog"
 
   - package-ecosystem: npm
     directory: /src/AiObservatory.Web
