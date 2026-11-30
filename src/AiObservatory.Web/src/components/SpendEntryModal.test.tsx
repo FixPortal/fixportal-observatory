@@ -108,7 +108,9 @@ describe('SpendEntryModal', () => {
     fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '-5' } })
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -120,7 +122,9 @@ describe('SpendEntryModal', () => {
     fireEvent.click(screen.getByRole('radio', { name: /refund/i }))
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -134,7 +138,9 @@ describe('SpendEntryModal', () => {
     fireEvent.change(screen.getByLabelText(/date/i), { target: { value: '2000-01-01' } })
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -257,7 +263,9 @@ describe('SpendEntryModal', () => {
     fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '80' } })
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Unknown VendorId'))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Unknown VendorId')
+    })
     expect(onClose).not.toHaveBeenCalled()
   })
 })
@@ -424,7 +432,9 @@ describe('SpendEntryModal editing an existing entry', () => {
     fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '75' } })
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Unknown CategoryId'))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Unknown CategoryId')
+    })
     expect(onClose).not.toHaveBeenCalled()
   })
 

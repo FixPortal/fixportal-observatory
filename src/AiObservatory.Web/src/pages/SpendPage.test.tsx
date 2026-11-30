@@ -177,7 +177,9 @@ test('clears a filter whose category leaves the live catalog (e.g. archived)', a
     </QueryClientProvider>,
   )
 
-  await waitFor(() => expect(screen.getByLabelText('Category')).toHaveValue(''))
+  await waitFor(() => {
+    expect(screen.getByLabelText('Category')).toHaveValue('')
+  })
   const lastCall = reporting.useBilledReporting.mock.calls.at(-1)!
   expect(lastCall[3]).toBeUndefined()
 })
@@ -252,9 +254,9 @@ test('shows a delete failure inline instead of a blocking alert', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Delete entry from 2026-08-20' }))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm delete entry from 2026-08-20' }))
 
-  await waitFor(() =>
-    expect(screen.getByRole('alert')).toHaveTextContent('Failed to delete entry: gone'),
-  )
+  await waitFor(() => {
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to delete entry: gone')
+  })
   expect(alertSpy).not.toHaveBeenCalled()
 })
 
