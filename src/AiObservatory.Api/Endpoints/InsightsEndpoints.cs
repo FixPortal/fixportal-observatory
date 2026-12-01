@@ -87,7 +87,13 @@ public static class InsightsEndpoints
 
         app.MapPost(
             "/insights/{id:guid}/explain",
-            async (Guid id, AiObservatoryDbContext db, AnthropicIntelligenceClient client, CancellationToken ct) =>
+            async (
+                Guid id,
+                AiObservatoryDbContext db,
+                AnthropicIntelligenceClient client,
+                ILoggerFactory loggers,
+                CancellationToken ct
+            ) =>
             {
                 var insight = await db
                     .Insights.AsNoTracking()
@@ -104,8 +110,20 @@ public static class InsightsEndpoints
                     return Results.Problem("ANTHROPIC_API_KEY is not configured.", statusCode: 503);
                 }
 
-                var explanation = await client.GenerateExplanationAsync(insight.Title, insight.Body, ct);
-                return Results.Ok(new { explanation });
+                try
+                {
+                    var explanation = await client.GenerateExplanationAsync(insight.Title, insight.Body, ct);
+                    return Results.Ok(new { explanation });
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // Broad by design: the SDK throws its own types per status, and each one means the same
+                    // thing to the caller.
+                    loggers
+                        .CreateLogger("AiObservatory.Api.Endpoints.Insights")
+                        .LogError(ex, "Insight explanation failed for {InsightId}", id);
+                    return Results.Problem("The AI provider could not produce an explanation.", statusCode: 502);
+                }
             }
         );
 

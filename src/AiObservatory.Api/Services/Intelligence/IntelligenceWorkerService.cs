@@ -81,7 +81,12 @@ public class IntelligenceWorkerService(
             for (var date = start; date <= yesterday; date = date.PlusDays(1))
             {
                 logger.LogInformation("Intelligence worker running analysis catchup for {Date}", date);
-                await RunAnalysisAsync(date, stoppingToken);
+                // The watermark is the newest stored insight, so generating a later day would skip this
+                // one for good. The next cycle resumes here; the seven-day cap bounds a day that never works.
+                if (!await RunAnalysisAsync(date, stoppingToken))
+                {
+                    break;
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
@@ -90,7 +95,7 @@ public class IntelligenceWorkerService(
         }
     }
 
-    private async Task RunAnalysisAsync(LocalDate analysisDate, CancellationToken ct)
+    private async Task<bool> RunAnalysisAsync(LocalDate analysisDate, CancellationToken ct)
     {
         try
         {
@@ -103,6 +108,7 @@ public class IntelligenceWorkerService(
                 result.Generated,
                 analysisDate
             );
+            return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -114,6 +120,7 @@ public class IntelligenceWorkerService(
             // Broad by design: isolate a single daily run's failure so the
             // long-running worker survives to the next iteration.
             logger.LogError(ex, "Intelligence worker failed for date {Date}", analysisDate);
+            return false;
         }
     }
 
