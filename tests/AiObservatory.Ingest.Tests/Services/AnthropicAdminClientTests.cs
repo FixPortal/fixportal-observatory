@@ -212,7 +212,7 @@ public sealed class AnthropicAdminClientTests : IDisposable
 
         var act = () => InvokeAsync(sut, lane, From, From, TestContext.Current.CancellationToken);
 
-        await act.Should().ThrowAsync<InvalidDataException>();
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("Anthropic response is missing next_page.");
     }
 
     [Theory]
@@ -246,18 +246,19 @@ public sealed class AnthropicAdminClientTests : IDisposable
 
         var act = () => InvokeAsync(sut, lane, From, From, TestContext.Current.CancellationToken);
 
-        await act.Should().ThrowAsync<InvalidDataException>();
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("Anthropic response exceeds the size limit.");
     }
 
     [Theory]
-    [InlineData("messages", true, null)]
-    [InlineData("messages", true, "same")]
-    [InlineData("costs", false, "unexpected")]
-    [InlineData("claude-code", true, " ")]
+    [InlineData("messages", true, null, "requires a non-empty next_page cursor")]
+    [InlineData("messages", true, "same", "repeated a cursor")]
+    [InlineData("costs", false, "unexpected", "final page has an unexpected cursor")]
+    [InlineData("claude-code", true, " ", "requires a non-empty next_page cursor")]
     public async Task CompleteReportMethods_RejectInvalidCursorContracts(
         string lane,
         bool secondHasMore,
-        string? secondCursor
+        string? secondCursor,
+        string expectedMessage
     )
     {
         var firstCursor = secondCursor == "same" ? "same" : "first";
@@ -269,7 +270,7 @@ public sealed class AnthropicAdminClientTests : IDisposable
 
         var act = () => InvokeAsync(sut, lane, From, From, TestContext.Current.CancellationToken);
 
-        await act.Should().ThrowAsync<InvalidDataException>();
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage($"*{expectedMessage}*");
     }
 
     [Fact]
