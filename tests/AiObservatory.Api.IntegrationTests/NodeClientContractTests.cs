@@ -33,10 +33,10 @@ public sealed class NodeClientContractTests : IDisposable
         var timestamp = DateTime
             .UtcNow.AddDays(-1)
             .ToString("yyyy-MM-dd'T'12:00:00.000'Z'", CultureInfo.InvariantCulture);
-        var claudeHome = Path.Combine(_directory.Path, "claude");
-        var codexHome = Path.Combine(_directory.Path, "codex");
+        var claudeHome = Path.Join(_directory.Path, "claude");
+        var codexHome = Path.Join(_directory.Path, "codex");
         await WriteJsonLines(
-            Path.Combine(claudeHome, "projects", "synthetic", "session.jsonl"),
+            Path.Join(claudeHome, "projects", "synthetic", "session.jsonl"),
             new
             {
                 type = "assistant",
@@ -57,7 +57,7 @@ public sealed class NodeClientContractTests : IDisposable
             }
         );
         await WriteJsonLines(
-            Path.Combine(codexHome, "sessions", "rollout-synthetic.jsonl"),
+            Path.Join(codexHome, "sessions", "rollout-synthetic.jsonl"),
             new { type = "turn_context", payload = new { model = "gpt-5.5" } },
             new
             {
@@ -86,7 +86,7 @@ public sealed class NodeClientContractTests : IDisposable
             {
                 ["OBSERVATORY_URL"] = Origin(factory),
                 ["OBSERVATORY_API_KEY"] = AiObservatoryApiFactory.AdminKey,
-                ["OBSERVATORY_STATE"] = Path.Combine(_directory.Path, "state.json"),
+                ["OBSERVATORY_STATE"] = Path.Join(_directory.Path, "state.json"),
                 ["OBSERVATORY_LOCAL_SOURCES"] = "claude,codex",
                 ["OBSERVATORY_MACHINE"] = $"contract-{Guid.NewGuid():N}",
                 ["CLAUDE_HOME"] = claudeHome,
@@ -147,9 +147,9 @@ public sealed class NodeClientContractTests : IDisposable
                 ct
             );
         }
-        var sourceRoot = Path.Combine(_directory.Path, "source");
+        var sourceRoot = Path.Join(_directory.Path, "source");
         await WriteJsonLines(
-            Path.Combine(sourceRoot, "session.jsonl"),
+            Path.Join(sourceRoot, "session.jsonl"),
             new
             {
                 type = "assistant",
@@ -164,7 +164,7 @@ public sealed class NodeClientContractTests : IDisposable
                 },
             }
         );
-        var configuration = Path.Combine(_directory.Path, "poll.json");
+        var configuration = Path.Join(_directory.Path, "poll.json");
         await File.WriteAllTextAsync(
             configuration,
             JsonSerializer.Serialize(
@@ -174,8 +174,8 @@ public sealed class NodeClientContractTests : IDisposable
                     key = credential.GetProperty("secret").GetString(),
                     allowLoopbackHttp = true,
                     machineId = machine,
-                    stateDirectory = Path.Combine(_directory.Path, "poll-state"),
-                    identityDirectory = Path.Combine(_directory.Path, "identity"),
+                    stateDirectory = Path.Join(_directory.Path, "poll-state"),
+                    identityDirectory = Path.Join(_directory.Path, "identity"),
                     sources = new[]
                     {
                         new
@@ -236,7 +236,7 @@ public sealed class NodeClientContractTests : IDisposable
     )
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "clients", "observatory-audit.mjs")))
+        while (root is not null && !File.Exists(Path.Join(root.FullName, "clients", "observatory-audit.mjs")))
         {
             root = root.Parent;
         }
