@@ -58,12 +58,24 @@ try {
     expect('bad key message', /OBSERVATORY_API_KEY contains a character/.test(String(e.stderr) + String(e.stdout)), true)
   }
 
-  // An allow-list that cannot sit in server_name: refused, naming the setting.
-  try {
-    run(['run', '--rm', '--add-host', 'api:127.0.0.1', '-e', 'OBSERVATORY_ALLOWED_HOSTS=a;b', image, 'nginx', '-t'])
-    failures.push('bad host list: container started')
-  } catch (e) {
-    expect('bad host list message', /OBSERVATORY_ALLOWED_HOSTS must be/.test(String(e.stderr) + String(e.stdout)), true)
+  // An allow-list that cannot sit in server_name, or is empty: refused, naming the setting.
+  for (const hosts of ['a;b', '']) {
+    try {
+      run(['run', '--rm', '--add-host', 'api:127.0.0.1', '-e', 'OBSERVATORY_ALLOWED_HOSTS=' + hosts, image, 'nginx', '-t'])
+      failures.push('bad host list ' + JSON.stringify(hosts) + ': container started')
+    } catch (e) {
+      expect('bad host list message ' + JSON.stringify(hosts), /OBSERVATORY_ALLOWED_HOSTS must be/.test(String(e.stderr) + String(e.stdout)), true)
+    }
+  }
+
+  // Every other character that would break the quoted nginx string is refused too.
+  for (const key of ['ab$cd', 'ab cd', 'ab;cd', 'ab\\cd', "ab'cd"]) {
+    try {
+      run(['run', '--rm', '--add-host', 'api:127.0.0.1', '-e', 'OBSERVATORY_API_KEY=' + key, image, 'nginx', '-t'])
+      failures.push('bad key ' + JSON.stringify(key) + ': container started')
+    } catch (e) {
+      expect('bad key message ' + JSON.stringify(key), /OBSERVATORY_API_KEY contains a character/.test(String(e.stderr) + String(e.stdout)), true)
+    }
   }
 
   const name = 'observatory-web-proxy-smoke-' + randomBytes(6).toString('hex')

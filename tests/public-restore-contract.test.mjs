@@ -183,7 +183,7 @@ test('successful recovery cleans the isolated cache without masking the primary 
   assert.deepEqual(events, ['primary', 'recovery', 'cleanup'])
 })
 
-test('public restore contract excludes private package plumbing and leaves live build assets usable', async () => {
+test('public restore contract excludes private package plumbing', async () => {
   const buildProps = await readFile(path.join(root, 'Directory.Build.props'), 'utf8')
   const codeStyle = packageReferenceAttributes(buildProps).filter(
     (attributes) => attributes.Include === 'FixPortal.CodeStyle'
@@ -202,7 +202,15 @@ test('public restore contract excludes private package plumbing and leaves live 
       assert.doesNotMatch(text, new RegExp(privateArchitectureRule), `${pathname} retains a private architecture rule call`)
     }
   }
+})
 
+// A cold restore and full build takes about 100 seconds, over the pull-request ceiling, so it runs in
+// the weekly quick-start workflow. The file scan above stays in every pull request.
+const coldRestore = process.env.COLD_RESTORE
+  ? {}
+  : { skip: 'set COLD_RESTORE=1; runs weekly in quick-start.yml' }
+
+test('a cold public restore succeeds and leaves live build assets usable', coldRestore, async () => {
   const packages = await mkdtemp(path.join(os.tmpdir(), 'aiobservatory-public-restore-'))
   const githubPackagesToken = ['GITHUB', 'PACKAGES', 'TOKEN'].join('_')
   const fixportalPackagesToken = ['FIXPORTAL', 'PACKAGES', 'TOKEN'].join('_')

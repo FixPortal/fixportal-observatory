@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,16 @@ test('public CI builds the CLI and qualifies replay and explicit Node audit suit
   }
 })
 
+// ci.yml names each node:test file by hand, so a new file would otherwise never run.
+test('CI runs every node:test suite in the repository', async () => {
+  const ci = await read('.github/workflows/ci.yml')
+  for (const directory of ['tests', 'clients']) {
+    for (const name of (await readdir(path.join(root, directory))).filter(file => file.endsWith('.test.mjs'))) {
+      assert.ok(new RegExp(`^ {10}${directory}/${name.replaceAll('.', '\\.')}\\r?$`, 'm').test(ci), `CI must run ${directory}/${name}`)
+    }
+  }
+})
+
 test('release workflow packages all supported framework-dependent runners without deployment authority', async () => {
   const workflow = await read('.github/workflows/audit-release.yml')
   assert.match(workflow, /release:\s*\n\s+types: \[published\]/)
@@ -27,6 +37,9 @@ test('release workflow packages all supported framework-dependent runners withou
   assert.match(workflow, /python3 scripts\/package-audit-runner.py/)
   assert.match(workflow, /actions\/upload-artifact@v7/)
   assert.match(workflow, /if-no-files-found: error/)
+  // The only grant is a read of the repository: one top-level block, and no job widens it.
+  assert.equal(workflow.match(/^\s*permissions:/gm)?.length, 1)
+  assert.match(workflow, /^permissions:\r?\n {2}contents: read\r?\n\r?\n/m)
   assert.doesNotMatch(workflow, /secrets[.\[]|id-token:|contents: write|deploy\.yml|gh release|azure\//i)
 })
 
