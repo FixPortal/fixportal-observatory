@@ -81,11 +81,8 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
 
         using var read = await client.GetAsync("/api/subscriptions", ct);
         // An empty body fails validation, which proves the write got past the key filter.
-        using var write = await client.PostAsync(
-            "/api/subscriptions",
-            new StringContent("{}", Encoding.UTF8, "application/json"),
-            ct
-        );
+        using var empty = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var write = await client.PostAsync("/api/subscriptions", empty, ct);
 
         read.StatusCode.Should().Be(HttpStatusCode.OK);
         write.StatusCode.Should().NotBe(HttpStatusCode.Unauthorized);
