@@ -787,6 +787,7 @@ public class UsageRepository(
     public async Task<PurgeResult> PurgeProviderAsync(Provider provider, CancellationToken ct = default)
     {
         await using var tx = await ctx.Database.BeginTransactionAsync(ct);
+        await BlockEventWritersAsync(ct);
         // ExecuteDeleteAsync issues a single bulk DELETE per table (no entity tracking).
         // The EventKey/Provider value converters make the enum comparison translate to SQL.
         var deletedEvents = await ctx.UsageEvents.Where(e => e.Provider == provider).ExecuteDeleteAsync(ct);
@@ -808,11 +809,18 @@ public class UsageRepository(
         }
 
         await using var tx = await ctx.Database.BeginTransactionAsync(ct);
+        await BlockEventWritersAsync(ct);
         var deletedEvents = await ctx.UsageEvents.Where(e => e.SourceId == sourceId).ExecuteDeleteAsync(ct);
         var deletedAggregates = await ctx.DailyAggregates.Where(a => a.SourceId == sourceId).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
         return new PurgeResult(deletedEvents, deletedAggregates);
     }
+
+    // The two deletes are separate READ COMMITTED statements, so an ingest committing between them
+    // would keep its event and lose its aggregate. EXCLUSIVE holds writers and row lockers until the
+    // purge commits; plain reads continue.
+    private Task<int> BlockEventWritersAsync(CancellationToken ct) =>
+        ctx.Database.ExecuteSqlRawAsync("""LOCK TABLE "UsageEvents" IN EXCLUSIVE MODE""", ct);
 
     public async Task<IReadOnlyList<DailyAggregate>> GetAggregatesAsync(
         LocalDate from,

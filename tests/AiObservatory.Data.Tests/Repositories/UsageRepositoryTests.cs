@@ -674,6 +674,60 @@ public class UsageRepositoryTests : IAsyncLifetime
         }
     }
 
+    // An ingest that commits between the purge's two DELETE statements used to keep its event while
+    // losing its aggregate, leaving the dashboard totals permanently short.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Purge_racing_an_ingest_leaves_aggregates_equal_to_the_surviving_events(bool bySource)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        var ct = deadline.Token;
+        var seeded = NewEvent(eventKey: "seeded", input: 100);
+        await _repo.RecordEventAsync(seeded, ct);
+        var options = new DbContextOptionsBuilder<AiObservatoryDbContext>()
+            .UseNpgsql(_connStr, o => o.UseNodaTime())
+            .Options;
+        await using var gate = new AiObservatoryDbContext(options);
+        await using var purgeDb = new AiObservatoryDbContext(options);
+        await using var ingestDb = new AiObservatoryDbContext(options);
+        await using var monitor = new AiObservatoryDbContext(options);
+        // Holding the seeded event row parks the purge inside its first DELETE.
+        await using var gateTx = await gate.Database.BeginTransactionAsync(ct);
+        await gate.Database.ExecuteSqlRawAsync("""SELECT 1 FROM "UsageEvents" FOR UPDATE""", ct);
+        var purger = new UsageRepository(purgeDb);
+        var purge = bySource
+            ? purger.PurgeSourceAsync(seeded.SourceId, dryRun: false, ct)
+            : purger.PurgeProviderAsync(seeded.Provider, ct);
+        await PostgresLockWait.WaitForBlockedStatementAsync(monitor, "UsageEvents", ct);
+
+        var ingest = new UsageRepository(ingestDb).RecordEventAsync(NewEvent(eventKey: "racing", input: 7), ct);
+        // Either the ingest commits while the purge is parked, or it queues behind the purge.
+        while (!ingest.IsCompleted && !await IsIngestQueuedAsync(monitor, ct))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+        }
+        await gateTx.CommitAsync(ct);
+        await purge;
+        await ingest;
+
+        var events = await monitor.UsageEvents.AsNoTracking().ToListAsync(ct);
+        var aggregates = await monitor.DailyAggregates.AsNoTracking().ToListAsync(ct);
+        aggregates.Sum(a => a.RequestCount).Should().Be(events.Count);
+        aggregates.Sum(a => a.InputTokens).Should().Be(events.Sum(e => e.InputTokens));
+    }
+
+    private static async Task<bool> IsIngestQueuedAsync(AiObservatoryDbContext monitor, CancellationToken ct) =>
+        await monitor
+            .Database.SqlQueryRaw<int>(
+                """
+                SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+                """
+            )
+            .SingleAsync(ct) >= 2;
+
     [Fact]
     public async Task PatchEventCost_updates_event_and_aggregate()
     {
