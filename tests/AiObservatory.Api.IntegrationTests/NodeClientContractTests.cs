@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AiObservatory.Audit.Contracts;
@@ -29,7 +30,9 @@ public sealed class NodeClientContractTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = await ListeningApi(auditEnabled: false);
-        var timestamp = DateTime.UtcNow.AddDays(-1).ToString("yyyy-MM-dd'T'12:00:00.000'Z'");
+        var timestamp = DateTime
+            .UtcNow.AddDays(-1)
+            .ToString("yyyy-MM-dd'T'12:00:00.000'Z'", CultureInfo.InvariantCulture);
         var claudeHome = Path.Combine(_directory.Path, "claude");
         var codexHome = Path.Combine(_directory.Path, "codex");
         await WriteJsonLines(

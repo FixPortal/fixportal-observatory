@@ -674,8 +674,8 @@ public class UsageRepositoryTests : IAsyncLifetime
         }
     }
 
-    // An ingest that commits between the purge's two DELETE statements used to keep its event while
-    // losing its aggregate, leaving the dashboard totals permanently short.
+    // An ingest committing between the purge's two DELETE statements would keep its event and lose
+    // its aggregate, leaving the dashboard totals permanently short.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
