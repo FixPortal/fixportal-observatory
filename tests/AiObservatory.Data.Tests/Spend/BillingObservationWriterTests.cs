@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using AiObservatory.Data.Entities;
 using AiObservatory.Data.Spend;
@@ -530,6 +532,50 @@ public sealed class BillingObservationWriterTests : IAsyncLifetime
             )
             .SingleAsync(ct);
         rawType.Should().Be("jsonb");
+    }
+
+    // Current behaviour, pinned so a change to it is deliberate: an FX outage freezes the static
+    // 0.79 into the ledger with no marker, and a replay after the service recovers does not revisit it.
+    [Fact]
+    public async Task AnFxOutageFreezesTheFallbackRateAndAReplayAfterRecoveryKeepsIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var online = false;
+        using var http = new HttpClient(
+            new DelegateHandler(() =>
+                online
+                    ? new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"rates":{"GBP":0.5}}""", Encoding.UTF8, "application/json"),
+                    }
+                    : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            )
+        );
+        var writer = new BillingObservationWriter(
+            _db,
+            new FxRateProvider(http, _cache, NullLogger<FxRateProvider>.Instance),
+            new FakeClock(RecordedAt)
+        );
+
+        (await writer.RecordAsync(Observation(), "openai", "api-usage", ct))
+            .Should()
+            .Be(BillingWriteDisposition.Created);
+        online = true;
+        (await writer.RecordAsync(Observation(), "openai", "api-usage", ct))
+            .Should()
+            .Be(BillingWriteDisposition.Unchanged);
+
+        var spend = await _db.SpendEntries.AsNoTracking().SingleAsync(ct);
+        spend.FxRate.Should().Be(0.79m);
+        spend.AmountGbp.Should().Be(6.32m);
+    }
+
+    private sealed class DelegateHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(respond());
     }
 
     private BillingObservationWriter Writer(AiObservatoryDbContext db, decimal rate, Instant? recordedAt = null)

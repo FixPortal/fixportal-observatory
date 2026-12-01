@@ -47,12 +47,12 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
         _host = _factory.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services =>
             {
-                services.Configure<JwtBearerOptions>(
-                    JwtBearerDefaults.AuthenticationScheme,
-                    options => options.BackchannelHttpHandler = new TenantMetadata(_tenantKey)
+                services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                    options.BackchannelHttpHandler = new TenantMetadata(_tenantKey)
                 );
                 // Microsoft.Identity.Web's issuer validator downloads the tenant metadata over its own client.
-                services.AddHttpClient(nameof(TenantMetadata))
+                services
+                    .AddHttpClient(nameof(TenantMetadata))
                     .ConfigurePrimaryHttpMessageHandler(() => new TenantMetadata(_tenantKey));
                 services.Configure<AadIssuerValidatorOptions>(o => o.HttpClientName = nameof(TenantMetadata));
             })

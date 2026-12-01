@@ -47,6 +47,24 @@ class PackagingTests(unittest.TestCase):
                     with self.assertRaises(FileExistsError):
                         packager.package(published, base / "first" / rid, rid)
 
+    def test_refuses_a_linked_payload_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            published = base / "published"
+            published.mkdir()
+            outside = base / "outside"
+            outside.write_bytes(b"not part of the publish")
+            for name in packager.PAYLOAD:
+                (published / name).write_bytes(b"synthetic-only")
+            (published / packager.PAYLOAD[0]).unlink()
+            try:
+                (published / packager.PAYLOAD[0]).symlink_to(outside)
+            except OSError:
+                self.skipTest("this account cannot create symbolic links")
+            with self.assertRaisesRegex(ValueError, "linked payload"):
+                packager.package(published, base / "out", packager.RIDS[0])
+            self.assertFalse((base / "out").exists())
+
     def test_refuses_missing_payload_unknown_runtime_and_self_contained_config(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

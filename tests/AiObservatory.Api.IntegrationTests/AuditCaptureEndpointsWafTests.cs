@@ -439,6 +439,24 @@ public sealed class AuditCaptureEndpointsWafTests : IAsyncLifetime
             .Be(HttpStatusCode.NotFound);
     }
 
+    // A key that is not "<guid>.<64 hex>" is refused before it is parsed or looked up.
+    [Theory]
+    [InlineData("short")]
+    [InlineData(
+        "11111111-1111-1111-1111-111111111111-abababababababababababababababababababababababababababababababab"
+    )]
+    [InlineData(
+        "11111111-1111-1111-1111-111111111111.zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    )]
+    public async Task A_malformed_machine_credential_is_unauthorised_not_an_error(string credential)
+    {
+        using var client = Machine(credential);
+
+        using var response = await Claim(client);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
     private async Task<(Guid MachineId, string Secret)> Issue()
     {
         using var admin = _factory.CreateAdminClient();

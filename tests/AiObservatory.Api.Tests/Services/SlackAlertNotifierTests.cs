@@ -102,6 +102,43 @@ public class SlackAlertNotifierTests
         handler.Requests.Should().BeEmpty();
     }
 
+    // A transport fault is not a delivery: it must reach CompositeAlertNotifier, which logs it, and
+    // must leave the claim unfenced so a later pass tries Slack again.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NotifyAsync_propagates_a_transport_fault_without_fencing_the_claim(bool timeout)
+    {
+        Exception fault = timeout ? new TaskCanceledException("timed out") : new HttpRequestException("refused");
+        using var http = new HttpClient(new ThrowingHandler(fault));
+        var repo = Substitute.For<IUsageRepository>();
+        repo.GetNotificationSettingsAsync(Arg.Any<CancellationToken>())
+            .Returns(
+                new NotificationSettings
+                {
+                    SlackWebhookUrl = "https://hooks.slack.com/services/T0/B0/xyz",
+                    UpdatedAt = Instant.FromUtc(2026, 8, 30, 0, 0),
+                }
+            );
+        var clock = new FakeClock(Instant.FromUtc(2026, 8, 30, 0, 0));
+        var sut = new SlackAlertNotifier(http, repo, _budgetAlerts, clock, NullLogger<SlackAlertNotifier>.Instance);
+
+        var act = () => sut.NotifyAsync(MakePayload(), TestContext.Current.CancellationToken);
+
+        (await act.Should().ThrowAsync<Exception>()).Which.Should().BeOfType(fault.GetType());
+        await _budgetAlerts
+            .DidNotReceive()
+            .MarkBudgetAlertSlackSentAsync(Arg.Any<Guid>(), Arg.Any<Instant>(), Arg.Any<CancellationToken>());
+    }
+
+    private sealed class ThrowingHandler(Exception fault) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        ) => Task.FromException<HttpResponseMessage>(fault);
+    }
+
     [Fact]
     public async Task NotifyAsync_throws_for_an_undecryptable_stored_webhook()
     {

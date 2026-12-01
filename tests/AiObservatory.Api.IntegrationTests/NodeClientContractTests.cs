@@ -93,8 +93,9 @@ public sealed class NodeClientContractTests : IDisposable
         );
 
         using var scope = factory.Services.CreateScope();
-        var events = await scope.ServiceProvider.GetRequiredService<AiObservatoryDbContext>().UsageEvents
-            .AsNoTracking()
+        var events = await scope
+            .ServiceProvider.GetRequiredService<AiObservatoryDbContext>()
+            .UsageEvents.AsNoTracking()
             .ToListAsync(ct);
         events.Should().HaveCount(2, output);
         var claude = events.Single(e => e.Runtime == "claude");
@@ -152,7 +153,12 @@ public sealed class NodeClientContractTests : IDisposable
                 sessionId = "s",
                 uuid = "m",
                 timestamp = "2026-10-20T12:00:00Z",
-                message = new { id = "m", model = "claude-opus-5", usage = new { input_tokens = 1, output_tokens = 2 } },
+                message = new
+                {
+                    id = "m",
+                    model = "claude-opus-5",
+                    usage = new { input_tokens = 1, output_tokens = 2 },
+                },
             }
         );
         var configuration = Path.Combine(_directory.Path, "poll.json");
@@ -167,7 +173,15 @@ public sealed class NodeClientContractTests : IDisposable
                     machineId = machine,
                     stateDirectory = Path.Combine(_directory.Path, "poll-state"),
                     identityDirectory = Path.Combine(_directory.Path, "identity"),
-                    sources = new[] { new { sourceId = "claude-local", tool = "claude", roots = new[] { sourceRoot } } },
+                    sources = new[]
+                    {
+                        new
+                        {
+                            sourceId = "claude-local",
+                            tool = "claude",
+                            roots = new[] { sourceRoot },
+                        },
+                    },
                 }
             ),
             ct

@@ -761,6 +761,19 @@ test('chunk boundaries and local raw hashes bind retained bytes without leaking 
   for (const chunk of result.chunks) assert.equal(chunk.sha256, hashes.createHash('sha256').update(chunk.ndjson).digest('hex'));
 });
 
+test('a symlinked source file is neither discovered nor read', {
+  skip: process.platform === 'win32' && 'file symlinks need a privilege on Windows',
+}, async t => {
+  const { dir, root, config } = await workspace(t);
+  const outside = join(dir, 'outside.jsonl');
+  await writeFile(outside, claude());
+  await symlink(outside, join(root, 'linked.jsonl'), 'file');
+  const found = await discoverSources(config.sources, 100);
+  assert.deepEqual(found.files, []);
+  assert.deepEqual(found.codes, ['unsafe_source_path']);
+  assert.deepEqual(await readStable({ root, path: join(root, 'linked.jsonl') }, 100000), { code: 'unsafe_source_path' });
+});
+
 test('key permissions tighten an existing broad identity directory on POSIX', {
   skip: process.platform === 'win32' && 'POSIX modes only',
 }, async t => {
