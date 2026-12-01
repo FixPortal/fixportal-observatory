@@ -189,6 +189,9 @@ export function observatoryUrl(value) {
   return url.href.replace(/\/+$/, '')
 }
 
+// Test seam: the retry delays run to a minute, so tests replace the sleep and record what was asked for.
+export const retryClock = { sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) }
+
 // `mayRetry` is asked before each retry (never before the first attempt); a removal passes its
 // sweep-lock check, so a run that lost the lock during the delay sends nothing more.
 export async function observatoryFetch(url, apiKey, options = {}, mayRetry = async () => true) {
@@ -211,7 +214,7 @@ export async function observatoryFetch(url, apiKey, options = {}, mayRetry = asy
       if (attempt === 3) { throw error }
       lastError = error
       lastResponse = undefined
-      await new Promise(resolve => setTimeout(resolve, 1_000))
+      await retryClock.sleep(1_000)
       continue
     }
     const retryable = response.status === 429 || response.status >= 500
@@ -226,7 +229,7 @@ export async function observatoryFetch(url, apiKey, options = {}, mayRetry = asy
       : fallbackDelayMs
     await response.body?.cancel()
     lastResponse = response
-    await new Promise(resolve => setTimeout(resolve, delayMs))
+    await retryClock.sleep(delayMs)
   }
 }
 

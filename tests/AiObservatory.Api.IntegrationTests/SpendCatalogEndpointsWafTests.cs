@@ -489,7 +489,7 @@ public class SpendCatalogEndpointsWafTests(AiObservatoryApiFactory factory) : IC
         );
         linked.StatusCode.Should().Be(HttpStatusCode.OK);
         var linkedBody = await linked.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        linkedBody.GetProperty("provider").GetString().Should().BeEquivalentTo("zai");
+        linkedBody.GetProperty("provider").GetString().Should().Be("zai");
 
         var renamed = await client.PatchAsJsonAsync(
             $"/api/spend/vendors/{vendorId}",
@@ -498,7 +498,7 @@ public class SpendCatalogEndpointsWafTests(AiObservatoryApiFactory factory) : IC
         );
         renamed.StatusCode.Should().Be(HttpStatusCode.OK);
         var renamedBody = await renamed.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        renamedBody.GetProperty("provider").GetString().Should().BeEquivalentTo("zai");
+        renamedBody.GetProperty("provider").GetString().Should().Be("zai");
     }
 
     [Fact]
@@ -512,7 +512,7 @@ public class SpendCatalogEndpointsWafTests(AiObservatoryApiFactory factory) : IC
             TestContext.Current.CancellationToken
         );
         var linkedBody = await linked.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        linkedBody.GetProperty("provider").GetString().Should().BeEquivalentTo("deepseek");
+        linkedBody.GetProperty("provider").GetString().Should().Be("deepseek");
 
         var patch = await client.PatchAsJsonAsync(
             $"/api/spend/vendors/{vendorId}",

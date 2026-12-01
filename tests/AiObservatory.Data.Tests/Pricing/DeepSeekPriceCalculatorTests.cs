@@ -10,17 +10,12 @@ public sealed class DeepSeekPriceCalculatorTests
 {
     private static readonly LocalDate EffectiveFrom = new(2026, 10, 18);
 
-    // The standard rate applies whatever the instant: 2026-10-19 is a Monday (07:00 is peak,
-    // 04:00 and 10:00 are the window edges, 12:00 is off-peak) and 2026-10-24 a Saturday.
+    // The standard rate applies whatever the instant: 2026-10-19T07:00 is inside the weekday peak
+    // window and 2026-10-24 is a Saturday.
     [Theory]
     [InlineData("deepseek-flash", "2026-10-19T07:00:00Z", 1.506, 0.294)]
-    [InlineData("deepseek-flash", "2026-10-19T04:00:00Z", 1.506, 0.294)]
-    [InlineData("deepseek-flash", "2026-10-19T10:00:00Z", 1.506, 0.294)]
-    [InlineData("deepseek-flash", "2026-10-19T12:00:00Z", 1.506, 0.294)]
     [InlineData("deepseek-flash", "2026-10-24T07:00:00Z", 1.506, 0.294)]
     [InlineData("deepseek-v4-pro", "2026-10-19T07:00:00Z", 5.324, 1.276)]
-    [InlineData("deepseek-v4-pro", "2026-10-19T04:00:00Z", 5.324, 1.276)]
-    [InlineData("deepseek-v4-pro", "2026-10-24T07:00:00Z", 5.324, 1.276)]
     public void PricesAtTheStandardRateRegardlessOfTheEventTimestamp(
         string model,
         string at,

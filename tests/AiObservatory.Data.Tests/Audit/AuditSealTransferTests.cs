@@ -46,7 +46,8 @@ public sealed partial class AuditStoreTests
             await using var writerDb = new AiObservatoryDbContext(_options);
             var writer = new AuditStore(writerDb, _clock);
             using var progress = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-            progress.CancelAfter(TimeSpan.FromSeconds(2));
+            // A hang ceiling for a blocked writer, not a performance assertion.
+            progress.CancelAfter(TimeSpan.FromSeconds(30));
             (await writer.RenewRunLeaseAsync(runLease, Now, progress.Token)).Should().BeTrue();
             switch (action)
             {
