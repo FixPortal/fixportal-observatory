@@ -1713,6 +1713,53 @@ public class UsageRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Budget_alert_stale_lease_holder_can_neither_mark_sent_nor_release_the_new_owners_lease()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var rule = new BudgetRule { Period = BillingPeriod.Daily, ThresholdGbp = 10m };
+        _ctx.BudgetRules.Add(rule);
+        await _ctx.SaveChangesAsync(ct);
+        var period = new LocalDate(2026, 8, 1);
+        var triggeredAt = Instant.FromUtc(2026, 8, 2, 0, 5);
+        var claim = await _budgetAlerts.GetOrCreateBudgetAlertAsync(
+            rule.Id,
+            period,
+            period,
+            10m,
+            15m,
+            AlertInsight(period, triggeredAt),
+            triggeredAt,
+            ct
+        );
+        var leaseDuration = Duration.FromMinutes(15);
+        var staleLease = Guid.NewGuid();
+        var currentLease = Guid.NewGuid();
+        var takenOverAt = triggeredAt.Plus(Duration.FromMinutes(16));
+        foreach (var (lease, at) in new[] { (staleLease, triggeredAt), (currentLease, takenOverAt) })
+        {
+            (
+                await _budgetAlerts.TryAcquireBudgetAlertEmailLeaseAsync(
+                    claim.ClaimId,
+                    lease,
+                    at,
+                    at.Minus(leaseDuration),
+                    ct
+                )
+            )
+                .Should()
+                .BeTrue();
+        }
+
+        await _budgetAlerts.MarkBudgetAlertEmailSentAsync(claim.ClaimId, staleLease, takenOverAt, ct);
+        await _budgetAlerts.ReleaseBudgetAlertEmailLeaseAsync(claim.ClaimId, staleLease, ct);
+
+        var row = await _ctx.BudgetAlertClaims.AsNoTracking().SingleAsync(c => c.Id == claim.ClaimId, ct);
+        row.EmailSentAt.Should().BeNull("a worker that lost its lease must not close the claim");
+        row.EmailLeaseId.Should().Be(currentLease, "a worker that lost its lease must not free the new owner's");
+        row.EmailLeaseAcquiredAt.Should().Be(takenOverAt);
+    }
+
+    [Fact]
     public async Task Budget_alert_slack_sent_fence_starts_false_and_is_set_by_marking()
     {
         var ct = TestContext.Current.CancellationToken;

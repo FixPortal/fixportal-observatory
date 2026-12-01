@@ -82,7 +82,6 @@ public class StartupGuardsTests
     [InlineData(null)]
     [InlineData("change-me")]
     [InlineData(KeyVaultReference)]
-    [InlineData(" padded-key ")]
     public async Task Startup_WhenIdeKeyIsInvalid_ThrowsOutsideDevelopment(string? ideKey)
     {
         await using var factory = new AiObservatoryApiFactory
@@ -96,6 +95,26 @@ public class StartupGuardsTests
 
         thrown.Should().NotBeNull();
         ExceptionChainContains(thrown, "OBSERVATORY_IDE_API_KEY").Should().BeTrue();
+    }
+
+    // Long enough to pass the length floor, so only the padding check can refuse it. "unpadded" is the
+    // one word the floor's own message does not contain.
+    [Theory]
+    [InlineData(" padded-ide-key-0123456789")]
+    [InlineData("padded-ide-key-0123456789 ")]
+    public async Task Startup_WhenIdeKeyIsPadded_ThrowsOutsideDevelopment(string ideKey)
+    {
+        await using var factory = new AiObservatoryApiFactory
+        {
+            UseMigratedTemplate = false,
+            Environment = Environments.Production,
+            IdeKeyOverride = ideKey,
+        };
+
+        var thrown = CaptureServicesException(factory);
+
+        thrown.Should().NotBeNull();
+        ExceptionChainContains(thrown, "unpadded").Should().BeTrue($"got: {thrown}");
     }
 
     [Theory]
@@ -127,7 +146,10 @@ public class StartupGuardsTests
             ApiKeyOverride = "change-me",
         };
 
-        factory.Services.Should().NotBeNull();
+        using var client = factory.CreateAdminClient();
+        using var response = await client.GetAsync("/api/subscriptions", TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "Development takes the placeholder key as configured");
     }
 
     [Fact]
@@ -183,9 +205,10 @@ public class StartupGuardsTests
 
         var thrown = CaptureServicesException(factory);
 
-        (thrown is null || !ExceptionChainContains(thrown, "OBSERVATORY_DEMO_MODE"))
-            .Should()
-            .BeTrue($"the demo-mode guard must not apply when the setting is off; got: {thrown}");
+        // Startup gets past the demo guard and fails only where it dials the database it was given.
+        thrown.Should().NotBeNull();
+        thrown.GetBaseException().Should().BeOfType<System.Net.Sockets.SocketException>($"got: {thrown}");
+        ExceptionChainContains(thrown, "OBSERVATORY_DEMO_MODE").Should().BeFalse($"got: {thrown}");
     }
 
     /// <summary>Walks Exception/InnerException (and AggregateException.InnerExceptions) looking
