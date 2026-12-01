@@ -182,17 +182,20 @@ public sealed class PricingRefreshWorkerServiceTests(ProviderPollingDatabase dat
         var source = Substitute.For<IPricingSource>();
         source.SourceId.Returns(PricingSourceIds.OpenAi);
         await using var harness = await CreateHarnessAsync([source], [Definition(PricingSourceIds.OpenAi)]);
+        // Captured, not asserted, inside the callback: the worker catches everything a fetch throws.
+        PricingSnapshot? activeAtFetch = null;
         source
             .FetchAsync(Arg.Any<CancellationToken>())
             .Returns(async _ =>
             {
-                (await harness.LoadActiveAsync(PricingSourceIds.OpenAi)).Should().NotBeNull();
+                activeAtFetch = await harness.LoadActiveAsync(PricingSourceIds.OpenAi);
                 return await Task.FromResult<PricingSnapshotCandidate?>(null);
             });
 
         await harness.Worker.RunOnceAsync(TestContext.Current.CancellationToken);
 
         await source.Received(1).FetchAsync(Arg.Any<CancellationToken>());
+        activeAtFetch.Should().NotBeNull("the bundled catalog is loaded before any remote fetch");
     }
 
     [Fact]
@@ -287,12 +290,13 @@ public sealed class PricingRefreshWorkerServiceTests(ProviderPollingDatabase dat
             var healthy = Substitute.For<IPricingSource>();
             healthy.SourceId.Returns(PricingSourceIds.Claude);
             WorkerHarness? harness = null;
+            PricingSnapshot? activeAtFetch = null;
             healthy
                 .FetchAsync(Arg.Any<CancellationToken>())
                 .Returns(async _ =>
                 {
                     var activeHarness = harness ?? throw new InvalidOperationException("Harness was not initialized.");
-                    (await activeHarness.LoadActiveAsync(PricingSourceIds.Claude)).Should().NotBeNull();
+                    activeAtFetch = await activeHarness.LoadActiveAsync(PricingSourceIds.Claude);
                     return (PricingSnapshotCandidate?)healthyCandidate;
                 });
             harness = await CreateHarnessAsync(
@@ -306,6 +310,7 @@ public sealed class PricingRefreshWorkerServiceTests(ProviderPollingDatabase dat
                 await harness.Worker.RunOnceAsync(TestContext.Current.CancellationToken);
 
                 await healthy.Received(1).FetchAsync(Arg.Any<CancellationToken>());
+                activeAtFetch.Should().NotBeNull("the bundled catalog is loaded before any remote fetch");
                 (await harness.LoadActiveAsync(PricingSourceIds.Claude))!
                     .ContentHash.Should()
                     .Be(healthyCandidate.ContentHash);

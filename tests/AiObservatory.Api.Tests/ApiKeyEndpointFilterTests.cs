@@ -66,19 +66,27 @@ public class ApiKeyEndpointFilterTests
         }
     }
 
-    [Fact]
-    public async Task InvokeAsync_WhenGetAndReadOnlyKeyUnconfigured_AllowsValidAdminKey()
+    // A null read-only key is the unconfigured case; the admin key must still work there.
+    [Theory]
+    [InlineData("GET", null, "admin-key-12345", true)]
+    [InlineData("GET", null, "wrong-key-12345", false)]
+    [InlineData("GET", "readonly-key-12345", "readonly-key-12345", true)]
+    [InlineData("GET", "readonly-key-12345", "admin-key-12345", true)]
+    [InlineData("GET", "readonly-key-12345", "wrong-key-12345", false)]
+    [InlineData("GET", "readonly-key-12345", "short", false)]
+    [InlineData("POST", null, "admin-key-12345", true)]
+    [InlineData("POST", null, "wrong-admin-key", false)]
+    [InlineData("POST", null, "short", false)]
+    public async Task InvokeAsync_WithConfiguredKeys_AllowsOnlyAMatchingKey(
+        string method,
+        string? readOnlyKey,
+        string providedKey,
+        bool allowed
+    )
     {
-        // Arrange — OBSERVATORY_READONLY_API_KEY unset, OBSERVATORY_API_KEY set, Production.
-        // A valid admin key on a GET must still be reachable even though the readonly
-        // key was never configured (e.g. the Activity endpoints in a deploy that hasn't
-        // set OBSERVATORY_READONLY_API_KEY).
         _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-        _config["OBSERVATORY_READONLY_API_KEY"].Returns((string?)null);
-
-        var httpContext = CreateHttpContext("GET", "admin-key-12345");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
+        _config["OBSERVATORY_READONLY_API_KEY"].Returns(readOnlyKey);
+        var context = EndpointFilterInvocationContext.Create(CreateHttpContext(method, providedKey));
         var nextCalled = false;
         ValueTask<object?> Next(EndpointFilterInvocationContext _)
         {
@@ -86,139 +94,10 @@ public class ApiKeyEndpointFilterTests
             return ValueTask.FromResult<object?>(Results.Ok());
         }
 
-        // Act
         var result = await _sut.InvokeAsync(context, Next);
 
-        // Assert
-        nextCalled.Should().BeTrue();
-        result.Should().BeOfType<Ok>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenGetAndReadOnlyKeyUnconfigured_RejectsWrongKey()
-    {
-        // Arrange — same setup, but the header key doesn't match the admin key. Because
-        // an admin key IS configured, a mismatch is a plain 401, not the 503 misconfig
-        // fallback (that fallback only fires when no key is configured at all).
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-        _config["OBSERVATORY_READONLY_API_KEY"].Returns((string?)null);
-
-        var httpContext = CreateHttpContext("GET", "wrong-key-12345");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeFalse();
-        result.Should().BeOfType<UnauthorizedHttpResult>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenGetAndReadOnlyKeyConfigured_AllowsValidReadOnlyKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-        _config["OBSERVATORY_READONLY_API_KEY"].Returns("readonly-key-12345");
-
-        var httpContext = CreateHttpContext("GET", "readonly-key-12345");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeTrue();
-        result.Should().BeOfType<Ok>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenGetAndReadOnlyKeyConfigured_AllowsValidAdminKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-        _config["OBSERVATORY_READONLY_API_KEY"].Returns("readonly-key-12345");
-
-        var httpContext = CreateHttpContext("GET", "admin-key-12345");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeTrue();
-        result.Should().BeOfType<Ok>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenGetAndReadOnlyKeyConfigured_RejectsInvalidKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-        _config["OBSERVATORY_READONLY_API_KEY"].Returns("readonly-key-12345");
-
-        var httpContext = CreateHttpContext("GET", "wrong-key-12345");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeFalse();
-        result.Should().BeOfType<UnauthorizedHttpResult>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenGetAndReadOnlyKeyConfigured_RejectsWrongLengthKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-        _config["OBSERVATORY_READONLY_API_KEY"].Returns("readonly-key-12345");
-
-        var httpContext = CreateHttpContext("GET", "short"); // wrong length
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeFalse();
-        result.Should().BeOfType<UnauthorizedHttpResult>();
+        nextCalled.Should().Be(allowed);
+        result.Should().BeOfType(allowed ? typeof(Ok) : typeof(UnauthorizedHttpResult));
     }
 
     [Theory]
@@ -255,54 +134,6 @@ public class ApiKeyEndpointFilterTests
         result.Should().BeOfType<Ok>();
     }
 
-    [Fact]
-    public async Task InvokeAsync_WhenMutationAndAdminKeyConfigured_AllowsValidAdminKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-
-        var httpContext = CreateHttpContext("POST", "admin-key-12345");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeTrue();
-        result.Should().BeOfType<Ok>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenMutationAndAdminKeyConfigured_RejectsInvalidAdminKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-
-        var httpContext = CreateHttpContext("POST", "wrong-admin-key");
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
-        nextCalled.Should().BeFalse();
-        result.Should().BeOfType<UnauthorizedHttpResult>();
-    }
-
     [Theory]
     [InlineData("POST")]
     [InlineData("PUT")]
@@ -322,30 +153,6 @@ public class ApiKeyEndpointFilterTests
 
         var result = await _sut.InvokeAsync(context, Next);
 
-        nextCalled.Should().BeFalse();
-        result.Should().BeOfType<UnauthorizedHttpResult>();
-    }
-
-    [Fact]
-    public async Task InvokeAsync_WhenMutationAndAdminKeyConfigured_RejectsWrongLengthAdminKey()
-    {
-        // Arrange
-        _config["OBSERVATORY_API_KEY"].Returns("admin-key-12345");
-
-        var httpContext = CreateHttpContext("POST", "short"); // wrong length
-        var context = EndpointFilterInvocationContext.Create(httpContext);
-
-        var nextCalled = false;
-        ValueTask<object?> Next(EndpointFilterInvocationContext _)
-        {
-            nextCalled = true;
-            return ValueTask.FromResult<object?>(Results.Ok());
-        }
-
-        // Act
-        var result = await _sut.InvokeAsync(context, Next);
-
-        // Assert
         nextCalled.Should().BeFalse();
         result.Should().BeOfType<UnauthorizedHttpResult>();
     }

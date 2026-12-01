@@ -229,7 +229,9 @@ public sealed class AnthropicAdminClientTests : IDisposable
 
         var act = () => InvokeAsync(sut, lane, From, From, TestContext.Current.CancellationToken);
 
-        await act.Should().ThrowAsync<HttpRequestException>();
+        (await act.Should().ThrowAsync<HttpRequestException>())
+            .Which.StatusCode.Should()
+            .Be(HttpStatusCode.TooManyRequests);
     }
 
     [Theory]

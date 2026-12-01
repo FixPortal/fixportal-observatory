@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import {
   PROVIDER_KEYS,
@@ -10,21 +13,27 @@ import {
 } from './providers'
 import { providerColor } from '../theme/providerColors'
 
-// The backend's AiObservatory.Data.Entities.Provider enum. Any provider the API can
-// persist must be renderable here — Moonshot shipped in the enum and in the adversarial
-// review grouping but was missing from PROVIDERS, so its usage rows would have rendered
-// as unnamed grey "other". Keep this list in step with the enum.
-const BACKEND_PROVIDERS = [
-  'anthropic',
-  'copilot',
-  'google',
-  'openai',
-  'moonshot',
-  'xai',
-  'meta',
-  'zai',
-  'deepseek',
-]
+// The backend's AiObservatory.Data.Entities.Provider enum, read from the C# source. Any provider the
+// API can persist must be renderable here — Moonshot shipped in the enum and in the adversarial
+// review grouping but was missing from PROVIDERS, so its usage rows would have rendered as unnamed
+// grey "other". Wire names are the member names lower-cased (pinned server-side).
+const BACKEND_PROVIDERS = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../../AiObservatory.Data/Entities/Provider.cs',
+  ),
+  'utf8',
+)
+  .split('public enum Provider')[1]!
+  .split('\n')
+  .map((line) => line.trim())
+  .filter((line) => /^[A-Z]\w*,?$/.test(line))
+  .map((line) => line.replace(',', '').toLowerCase())
+
+test('the enum parser found every provider', () => {
+  expect(BACKEND_PROVIDERS).toContain('anthropic')
+  expect(BACKEND_PROVIDERS).toContain('deepseek')
+})
 
 test('every backend provider has a frontend config entry', () => {
   expect([...PROVIDER_ORDER].sort()).toEqual([...BACKEND_PROVIDERS].sort())

@@ -18,6 +18,9 @@ import {
   machineLabel,
 } from './observatory-sweep.mjs'
 
+// No test waits out a real retry back-off; the delay tests below record the requested values.
+sweep.retryClock.sleep = async () => {}
+
 const TEST_MACHINE = 'test-machine'
 
 // Recursive deletes only ever target a directory this file created: makeTemp records each
@@ -1316,6 +1319,31 @@ test('observatoryFetch retries transient responses', async () => {
     await new Promise(resolve => server.close(resolve))
   }
 })
+
+async function recordedDelays(t, replies) {
+  const slept = []
+  t.mock.method(sweep.retryClock, 'sleep', async ms => { slept.push(ms) })
+  t.mock.method(globalThis, 'fetch', async () => {
+    const reply = replies.shift()
+    if (reply instanceof Error) { throw reply }
+    return new Response(null, reply)
+  })
+  const response = await observatoryFetch('http://127.0.0.1:1/events', 'test-key')
+  return { slept, status: response.status }
+}
+
+for (const [name, replies, expected] of [
+  ['a Retry-After within the cap is honoured', [{ status: 429, headers: { 'Retry-After': '5' } }, { status: 200 }], [5_000]],
+  ['a long Retry-After is capped at 61 seconds', [{ status: 503, headers: { 'Retry-After': '3600' } }, { status: 200 }], [61_000]],
+  ['a 429 without Retry-After waits out the rate-limit window', [{ status: 429 }, { status: 200 }], [61_000]],
+  ['a 5xx without Retry-After waits one second', [{ status: 500 }, { status: 502 }, { status: 200 }], [1_000, 1_000]],
+  ['a date-form Retry-After falls back to the status default', [{ status: 503, headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' } }, { status: 200 }], [1_000]],
+  ['a transport failure waits one second', [new TypeError('socket'), { status: 200 }], [1_000]],
+]) {
+  test(`observatoryFetch retry delay: ${name}`, async t => {
+    assert.deepEqual(await recordedDelays(t, replies), { slept: expected, status: 200 })
+  })
+}
 
 test('observatoryFetch retries transient transport failures', async () => {
   let attempts = 0

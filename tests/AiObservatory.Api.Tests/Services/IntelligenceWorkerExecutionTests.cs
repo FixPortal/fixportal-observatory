@@ -64,7 +64,7 @@ public class IntelligenceWorkerExecutionTests
     }
 
     [Fact]
-    public async Task AnalysisFailureDoesNotPreventTheBudgetArmOrStopTheWorker()
+    public async Task AFailedWatermarkReadDoesNotPreventTheBudgetArmOrStopTheWorker()
     {
         var ct = TestContext.Current.CancellationToken;
         var clock = new FakeClock(Instant.FromUtc(2026, 7, 30, 9, 0));
