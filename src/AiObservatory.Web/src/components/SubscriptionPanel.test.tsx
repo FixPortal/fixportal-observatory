@@ -45,10 +45,10 @@ vi.mock('../api/queries', () => ({
   localDate: () => '2026-08-27',
 }))
 
-vi.mock('../lib/currency', () => ({
+// The real formatters: only the live FX rate is replaced.
+vi.mock('../lib/currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/currency')>()),
   useUsdToGbp: () => 1,
-  formatCurrency: (amount: number) => `£${amount.toFixed(2)}`,
-  gbp: (amount: number) => `£${amount.toFixed(2)}`,
 }))
 
 vi.mock('../auth/msal', () => ({ isReadonly: true }))
@@ -76,6 +76,7 @@ describe('SubscriptionPanel', () => {
     )
 
     expect(screen.getByText('/yr')).toBeInTheDocument()
+    expect(screen.getByText('£189.99')).toBeInTheDocument()
     expect(screen.getByText('Renews annually on 2 July')).toBeInTheDocument()
   })
 
