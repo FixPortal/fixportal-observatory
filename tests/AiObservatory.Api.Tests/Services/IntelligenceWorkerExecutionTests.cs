@@ -210,6 +210,66 @@ public class IntelligenceWorkerExecutionTests
     }
 
     [Fact]
+    public async Task AFailedFirstDayIsRetriedWhenNoInsightHasEverBeenStored()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new FakeClock(Instant.FromUtc(2026, 7, 30, 9, 0));
+        var attempted = new List<LocalDate>();
+        var repository = Substitute.For<IUsageRepository>();
+        repository.GetLatestInsightPeriodEndAsync(Arg.Any<CancellationToken>()).Returns((LocalDate?)null);
+        var generator = Substitute.For<IInsightGenerator>();
+        generator
+            .GenerateForDateAsync(Arg.Any<LocalDate>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                attempted.Add(call.Arg<LocalDate>());
+                return attempted.Count == 1
+                    ? throw new InvalidOperationException("model provider down")
+                    : new InsightGenerationResult(1, 1);
+            });
+        var parked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cycles = 0;
+        var budget = Budget(repository, clock, () => { });
+        await using var services = new ServiceCollection()
+            .AddSingleton(repository)
+            .AddSingleton(generator)
+            .AddSingleton(budget)
+            .BuildServiceProvider();
+        var worker = new IntelligenceWorkerService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            clock,
+            NullLogger<IntelligenceWorkerService>.Instance
+        )
+        {
+            // The first park is one day long, so the second cycle sees a new "yesterday".
+            DelayAsync = (_, token) =>
+            {
+                if (++cycles == 1)
+                {
+                    clock.Advance(Duration.FromDays(1));
+                    return Task.CompletedTask;
+                }
+                parked.TrySetResult();
+                return Task.Delay(Timeout.InfiniteTimeSpan, token);
+            },
+        };
+
+        await worker.StartAsync(ct);
+        try
+        {
+            await parked.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+            attempted
+                .Should()
+                .Equal(new LocalDate(2026, 7, 29), new LocalDate(2026, 7, 29), new LocalDate(2026, 7, 30));
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task ExactMidnightSchedulesTheNextCycleForTomorrowInsteadOfSpinning()
     {
         var ct = TestContext.Current.CancellationToken;

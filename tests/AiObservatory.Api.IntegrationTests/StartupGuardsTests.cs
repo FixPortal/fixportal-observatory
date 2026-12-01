@@ -207,7 +207,9 @@ public class StartupGuardsTests
 
         // Startup gets past the demo guard and fails only where it dials the database it was given.
         thrown.Should().NotBeNull();
-        thrown.GetBaseException().Should().BeOfType<System.Net.Sockets.SocketException>($"got: {thrown}");
+        // A resolver slower than the one-second connect timeout surfaces as TimeoutException instead.
+        var cause = thrown.GetBaseException();
+        (cause is System.Net.Sockets.SocketException or TimeoutException).Should().BeTrue($"got: {thrown}");
         ExceptionChainContains(thrown, "OBSERVATORY_DEMO_MODE").Should().BeFalse($"got: {thrown}");
     }
 

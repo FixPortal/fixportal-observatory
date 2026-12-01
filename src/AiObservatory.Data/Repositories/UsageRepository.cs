@@ -76,6 +76,9 @@ public class UsageRepository(
             try
             {
                 var application = beforeWrite is null ? null : await beforeWrite(evt, ct);
+                // Taken before any aggregate row lock: an unkeyed event upserts its aggregate first, and
+                // meeting a purge's table lock only at the event insert would deadlock against it.
+                await ctx.Database.ExecuteSqlRawAsync("""LOCK TABLE "UsageEvents" IN ROW EXCLUSIVE MODE""", ct);
 
                 var existing = await FindEventForKeyLookupAsync(
                     evt.Provider,

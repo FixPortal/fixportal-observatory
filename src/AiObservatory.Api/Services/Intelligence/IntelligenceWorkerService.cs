@@ -17,6 +17,10 @@ public class IntelligenceWorkerService(
 {
     private static readonly Duration GitHubBillingRefreshInterval = Duration.FromDays(1);
 
+    // Carries a failed day to the next cycle when no stored insight marks where to resume.
+    // shortcut: in memory only, so a restart before the first insight forgets it; persist it if that matters.
+    private LocalDate? _failedDate;
+
     // Test seam for the daily park between cycles: the unit lane observes the computed delay
     // and controls its completion instead of racing a real timer to prove the worker is parked.
     internal Func<TimeSpan, CancellationToken, Task> DelayAsync { get; init; } = Task.Delay;
@@ -71,6 +75,10 @@ public class IntelligenceWorkerService(
             }
 
             var start = latestPeriodEnd.HasValue ? latestPeriodEnd.Value.PlusDays(1) : yesterday;
+            if (_failedDate is { } failed && failed < start)
+            {
+                start = failed;
+            }
 
             // Limit catch-up to a maximum of 7 days to prevent flooding on startup
             if (start < yesterday.PlusDays(-6))
@@ -85,8 +93,10 @@ public class IntelligenceWorkerService(
                 // one for good. The next cycle resumes here; the seven-day cap bounds a day that never works.
                 if (!await RunAnalysisAsync(date, stoppingToken))
                 {
+                    _failedDate = date;
                     break;
                 }
+                _failedDate = null;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)

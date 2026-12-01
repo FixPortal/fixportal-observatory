@@ -718,6 +718,34 @@ public class UsageRepositoryTests : IAsyncLifetime
         aggregates.Sum(a => a.InputTokens).Should().Be(events.Sum(e => e.InputTokens));
     }
 
+    // An unkeyed ingest takes no row lock first, so it must queue behind a purge before it locks an
+    // aggregate row the purge will delete.
+    [Fact]
+    public async Task Unkeyed_ingest_waiting_on_a_purge_holds_no_aggregate_row()
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        var ct = deadline.Token;
+        await _repo.RecordEventAsync(NewEvent(eventKey: null), ct);
+        var options = new DbContextOptionsBuilder<AiObservatoryDbContext>()
+            .UseNpgsql(_connStr, o => o.UseNodaTime())
+            .Options;
+        await using var purge = new AiObservatoryDbContext(options);
+        await using var ingestDb = new AiObservatoryDbContext(options);
+        await using var monitor = new AiObservatoryDbContext(options);
+        await using var purgeTx = await purge.Database.BeginTransactionAsync(ct);
+        await purge.Database.ExecuteSqlRawAsync("""LOCK TABLE "UsageEvents" IN EXCLUSIVE MODE""", ct);
+
+        var ingest = new UsageRepository(ingestDb).RecordEventAsync(NewEvent(eventKey: null), ct);
+        await PostgresLockWait.WaitForBlockedStatementAsync(monitor, "UsageEvents", ct);
+
+        var lockAggregates = async () =>
+            await purge.Database.ExecuteSqlRawAsync("""SELECT 1 FROM "DailyAggregates" FOR UPDATE NOWAIT""", ct);
+        await lockAggregates.Should().NotThrowAsync();
+        await purgeTx.CommitAsync(ct);
+        await ingest;
+    }
+
     private static async Task<bool> IsIngestQueuedAsync(AiObservatoryDbContext monitor, CancellationToken ct) =>
         await monitor
             .Database.SqlQueryRaw<int>(
