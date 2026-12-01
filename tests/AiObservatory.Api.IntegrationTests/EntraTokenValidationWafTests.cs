@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -80,13 +81,22 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
 
         using var read = await client.GetAsync("/api/subscriptions", ct);
-        // An empty body fails validation, which proves the write got past the key filter.
-        using var empty = new StringContent("{}", Encoding.UTF8, "application/json");
-        using var write = await client.PostAsync("/api/subscriptions", empty, ct);
+        using var write = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new
+            {
+                provider = "anthropic",
+                name = "token write",
+                costAmount = 1m,
+                currency = "GBP",
+                billingDay = 1,
+                activeFrom = "2026-01-01",
+            },
+            ct
+        );
 
         read.StatusCode.Should().Be(HttpStatusCode.OK);
-        write.StatusCode.Should().NotBe(HttpStatusCode.Unauthorized);
-        ((int)write.StatusCode).Should().BeLessThan(500);
+        write.StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
     [Theory]
