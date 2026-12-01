@@ -23,7 +23,9 @@ test('returns the fetched rate once it arrives', async () => {
 
   const { result } = renderRate()
 
-  await waitFor(() => expect(result.current).toBe(0.5))
+  await waitFor(() => {
+    expect(result.current).toBe(0.5)
+  })
   expect(fetchMock).toHaveBeenCalledWith('https://api.frankfurter.dev/v1/latest?from=USD&to=GBP')
 })
 
@@ -37,7 +39,9 @@ test.each([
 
   const { result, client } = renderRate()
 
-  await waitFor(() => expect(client.getQueryState(['fx', 'usd-gbp'])?.status).toBe('error'))
+  await waitFor(() => {
+    expect(client.getQueryState(['fx', 'usd-gbp'])?.status).toBe('error')
+  })
   expect(fetchMock).toHaveBeenCalledTimes(2)
   expect(result.current).toBe(0.79)
 })

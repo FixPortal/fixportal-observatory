@@ -1,5 +1,4 @@
 using AiObservatory.Data;
-using AiObservatory.Data.Entities;
 using AiObservatory.Data.Repositories;
 using AiObservatory.Ingest.Services.GitHub;
 using AwesomeAssertions;
