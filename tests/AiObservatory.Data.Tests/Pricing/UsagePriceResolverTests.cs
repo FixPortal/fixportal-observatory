@@ -328,6 +328,66 @@ public sealed class UsagePriceResolverTests : IAsyncLifetime
         }
     }
 
+    // Distinct token counts per lane, so a swapped read/write or input/output mapping changes the figure.
+    [Theory]
+    [InlineData("text", "none", 2, 0)]
+    [InlineData("text", "read", 0.3, 2.7)]
+    [InlineData("text", "write", 8.75, -1.75)]
+    [InlineData("text-output", "none", 44, 0)]
+    public void GoogleCalculatorPricesEachCacheLaneAndTheOutputModality(
+        string modality,
+        string cacheLane,
+        double expectedCost,
+        double expectedSavings
+    )
+    {
+        var template = GoogleCatalog().Entries[0];
+        GooglePriceEntry Lane(string laneModality, string lane, int nanos) =>
+            template with
+            {
+                SkuId = $"sku-{laneModality}-{lane}",
+                SkuName = $"services/test/skus/sku-{laneModality}-{lane}",
+                Modality = laneModality,
+                CacheLane = lane,
+                UnitPriceNanos = nanos,
+                Rate = nanos / 1000m,
+            };
+        var catalog = GoogleCatalog() with
+        {
+            Entries =
+            [
+                Lane("text", "none", 1000),
+                Lane("text", "read", 100),
+                Lane("text", "write", 1250),
+                Lane("text-output", "none", 4000),
+            ],
+        };
+        var usage = Event(
+            Provider.Google,
+            "gemini-enterprise",
+            Json(
+                new Dictionary<string, object?>
+                {
+                    ["service"] = "Gemini Enterprise Agent Platform",
+                    ["sku_id"] = $"sku-{modality}-{cacheLane}",
+                    ["region"] = "us",
+                    ["modality"] = modality,
+                    ["tier"] = "standard",
+                    ["cache_lane"] = cacheLane,
+                    ["context_threshold"] = 128_000L,
+                }
+            ),
+            input: 2_000_000,
+            output: 11_000_000,
+            cacheRead: 3_000_000,
+            cacheWrite: 7_000_000
+        );
+
+        var quote = new GooglePriceCalculator().Calculate(usage, Json(catalog));
+
+        quote.Should().Be(new UsagePriceQuote((decimal)expectedCost, (decimal)expectedSavings));
+    }
+
     [Fact]
     public async Task ResolverValuesGeminiDeveloperApiInputCacheOutputAndThoughtTokens()
     {
