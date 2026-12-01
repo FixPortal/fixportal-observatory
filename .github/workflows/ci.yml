@@ -233,6 +233,11 @@ jobs:
       - name: Offline runner packaging contracts (stdlib only)
         run: python3 -m unittest discover -s tests -p test_audit_package.py
 
+      # Real nginx, built from the web Dockerfile: PCRE, map ordering and envsubst quoting cannot be
+      # asserted from the template text.
+      - name: Web proxy key injection against a real nginx
+        run: node scripts/web-proxy-smoke.mjs
+
   gate-coverage:
     name: Gate coverage
     runs-on: ubuntu-latest

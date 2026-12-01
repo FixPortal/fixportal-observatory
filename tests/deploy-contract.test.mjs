@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -126,6 +126,106 @@ function stepBlock(text, name) {
   const next = rest.search(/^ {6}- |^ {2}[A-Za-z_][\w-]*:$/m)
   return next === -1 ? rest : rest.slice(0, next)
 }
+
+// A job's steps as separate blocks with whole-line comments removed, so a commented-out line can
+// never satisfy an assertion.
+function jobSteps(text, jobId) {
+  const job = jobBlock(text, jobId).replace(/^\s*#.*$/gm, '')
+  return job.split(/^ {6}(?=- )/m).slice(1)
+}
+
+// An unresolved Key Vault reference found after `az webapp stop` leaves production down.
+test('the IDE Key Vault reference is proven Resolved before ingest is stopped', async () => {
+  const steps = jobSteps(await read('.github/workflows/deploy.yml'), 'deploy-api')
+  const verify = steps.findIndex(step => step.includes('/config/configreferences/appsettings/OBSERVATORY_IDE_API_KEY'))
+  const stop = steps.findIndex(step => step.includes('az webapp stop'))
+  assert.notEqual(verify, -1, 'deploy-api must check the OBSERVATORY_IDE_API_KEY Key Vault reference status')
+  assert.notEqual(stop, -1, 'deploy-api no longer stops the ingest worker')
+  assert.ok(verify < stop, 'the Key Vault check must run before anything is stopped')
+  assert.match(
+    steps[verify],
+    /if \[ "\$reference_status" != "Resolved" \]; then(?:(?!\bfi\b)[\s\S])*?\n\s+exit 1\r?\n\s+fi\b/,
+    'the step must exit 1 unless the reference status is Resolved',
+  )
+  assert.doesNotMatch(steps[verify], /continue-on-error|\n\s+if:/, 'the check must not be skippable')
+})
+
+// These are baked into the SPA at build time; a missing one shipped "Couldn't reach the API" and
+// "session expired" outages with a green deploy.
+test('the production web build is given the API base and the Entra settings', async () => {
+  const build = jobSteps(await read('.github/workflows/deploy.yml'), 'deploy-web')
+    .find(step => /^- run: npm run build\r?$/m.test(step))
+  assert.ok(build, 'deploy-web must run `npm run build`')
+  for (const name of ['VITE_API_BASE', 'VITE_AAD_CLIENT_ID', 'VITE_AAD_TENANT_ID', 'VITE_AAD_API_SCOPE']) {
+    assert.match(build, new RegExp(`^ {10}${name}: (?!['"]{2}\\s*$)\\S+`, 'm'), `the build step env needs a non-empty ${name}`)
+  }
+})
+
+async function sourceText(...projects) {
+  const texts = []
+  for (const project of projects) {
+    const directory = path.join(root, 'src', project)
+    for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name)
+      if (!entry.isFile() || !entry.name.endsWith('.cs') || /[\\/](bin|obj)[\\/]/.test(file)) continue
+      texts.push((await readFile(file, 'utf8')).replace(/^\s*\/\/.*$/gm, ''))
+    }
+  }
+  return texts.join('\n')
+}
+
+const bicepSettingNames = bicep => [...bicep.matchAll(/\{\s*name:\s*'([A-Za-z0-9_]+)'\s*,\s*value:/g)].map(m => m[1])
+
+// Consumed by Microsoft.Identity.Web from the "AzureAd" section rather than by name in this code.
+const librarySettings = new Set(['AzureAd__Instance', 'AzureAd__TenantId'])
+// Set by the template and read by nothing; docs/content/configuration.md records it.
+const unreadSettings = new Set(['GOOGLE_BILLING_ACCOUNT_ID'])
+
+function assertSettingIsRead(name, source) {
+  if (librarySettings.has(name) || unreadSettings.has(name)) return
+  const [section, property] = name.split('__')
+  if (property === undefined) {
+    assert.ok(source.includes(`"${name}"`) || source.includes(`"${name}:`), `Bicep sets ${name}, which no code reads`)
+    return
+  }
+  assert.ok(
+    source.includes(`"${section}:${property}"`)
+      || (source.includes(`SectionName = "${section}"`) && new RegExp(`\\b${property}\\b`).test(source)),
+    `Bicep sets ${name}, which no code reads`,
+  )
+}
+
+// Nothing else ties the template's names to the code: a rename on either side deploys cleanly and
+// fails at production boot, or silently turns a feature off.
+test('every app setting the templates set is one the code reads, and the required ones are set', async () => {
+  const apps = [
+    {
+      template: 'infra/modules/appservice.bicep',
+      source: await sourceText('AiObservatory.Api', 'AiObservatory.Data'),
+      required: ['DB_CONNECTION', 'OBSERVATORY_API_KEY', 'OBSERVATORY_READONLY_API_KEY', 'OBSERVATORY_IDE_API_KEY',
+        'SWA_ORIGIN', 'AzureAd__TenantId', 'AzureAd__ClientId', 'OBSERVATORY_DEMO_MODE'],
+    },
+    {
+      template: 'infra/modules/ingest.bicep',
+      source: await sourceText('AiObservatory.Ingest', 'AiObservatory.Data'),
+      required: ['DB_CONNECTION', 'GITHUB_TOKEN', 'Ingest__GitHubRepoAllowlist'],
+    },
+  ]
+  for (const { template, source, required } of apps) {
+    const names = bicepSettingNames(await read(template))
+    for (const name of required) assert.ok(names.includes(name), `${template} no longer sets ${name}`)
+    for (const name of names) assertSettingIsRead(name, source)
+  }
+})
+
+test('the ingest health check path is the one the worker serves', async () => {
+  const configured = /^\s*healthCheckPath: '([^']+)'/m.exec(await read('infra/modules/ingest.bicep'))
+  assert.ok(configured, 'ingest.bicep must set healthCheckPath; App Service kills a worker it cannot probe')
+  assert.ok(
+    (await read('src/AiObservatory.Ingest/Program.cs')).includes(`MapGet("${configured[1]}"`),
+    `the ingest worker does not serve ${configured[1]}`,
+  )
+})
 
 // The previous build answers an unauthenticated /api call with the same 401 as the new one, so
 // only the build's own commit identity proves the deployed package is the one serving.

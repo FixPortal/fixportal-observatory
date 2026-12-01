@@ -47,7 +47,9 @@
       "**/Endpoints/SpendCatalogEndpoints.cs",
       "**/ApiKeyEndpointFilter.cs",
       "**/AdminOnlyApiKeyEndpointFilter.cs",
-      "**/ApiKeyComparer.cs"
+      "**/ApiKeyComparer.cs",
+      "**/IdeApiKeyEndpointFilter.cs",
+      "**/OperationalInventoryAdminFilter.cs"
     ]
   }
 }

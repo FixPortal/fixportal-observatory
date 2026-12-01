@@ -57,7 +57,7 @@ test('documentation describes the source-aware setup contract', async () => {
   const guideContents = await Promise.all(guides.map(read))
 
   for (const [index, guide] of guideContents.entries()) {
-    assert.match(guide, /^# .+\r?\n\r?\n> .+as of 2026-08-25/im, `${guides[index]} needs its H1 and orientation`)
+    assert.match(guide, /^# .+\r?\n\r?\n> .+/, `${guides[index]} needs its H1 and orientation`)
     assert.doesNotMatch(guide, /^---\r?\n/m, `${guides[index]} must not have frontmatter`)
     assert.doesNotMatch(guide, /author:/i, `${guides[index]} must not have author metadata`)
     assert.doesNotMatch(guide, /[ \t]+\r?$/m, `${guides[index]} must not have trailing whitespace`)

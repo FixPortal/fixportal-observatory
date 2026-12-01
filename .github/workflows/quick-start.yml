@@ -32,3 +32,9 @@ jobs:
         run: node scripts/compose-smoke.mjs
       - name: Check the web proxy key injection
         run: node scripts/web-proxy-smoke.mjs
+      # No dotnet-version: setup-dotnet installs from global.json, the single SDK pin.
+      - uses: actions/setup-dotnet@v6
+      - name: Restore from public feeds only, into an empty package cache
+        run: node --test tests/public-restore-contract.test.mjs
+        env:
+          COLD_RESTORE: '1'

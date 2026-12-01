@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, unlink, symlink, stat, readdir, open, opendir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, unlink, symlink, stat, readdir, open, opendir, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -761,9 +761,21 @@ test('chunk boundaries and local raw hashes bind retained bytes without leaking 
   for (const chunk of result.chunks) assert.equal(chunk.sha256, hashes.createHash('sha256').update(chunk.ndjson).digest('hex'));
 });
 
-test('key permissions remove an existing broad explicit ACL on Windows', async t => {
+test('key permissions tighten an existing broad identity directory on POSIX', {
+  skip: process.platform === 'win32' && 'POSIX modes only',
+}, async t => {
+  const { config } = await workspace(t);
+  await mkdir(config.identityDirectory, { mode: 0o755 });
+  await chmod(config.identityDirectory, 0o755);
+  await loadIdentity(config.identityDirectory);
+  assert.equal((await stat(config.identityDirectory)).mode & 0o777, 0o700);
+  assert.equal((await stat(join(config.identityDirectory, 'identity.json'))).mode & 0o777, 0o600);
+});
+
+test('key permissions remove an existing broad explicit ACL on Windows', {
+  skip: process.platform !== 'win32' && 'Windows ACLs only; the POSIX test above covers modes',
+}, async t => {
   const { dir, config } = await workspace(t);
-  if (process.platform !== 'win32') return; // POSIX mode is checked by the cross-platform key test.
   await mkdir(config.identityDirectory);
   execFileSync('icacls.exe', [config.identityDirectory, '/grant', '*S-1-1-0:(OI)(CI)R'], { stdio: 'pipe', windowsHide: true });
   await loadIdentity(config.identityDirectory);
