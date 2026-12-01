@@ -76,6 +76,21 @@ test('poll retains exact package before upload and restart reuses it after local
   assert.equal(await readFile(join(configuration.stateDirectory, requestId + '-' + leaseToken, 'chunks', '000000.ndjson'), 'utf8'), sent[0].toString());
 });
 
+test('poll fails closed on a retained package that is incomplete or altered, without rescanning', async t => {
+  const { configuration } = await workspace(t); const sent = [];
+  const retained = join(configuration.stateDirectory, requestId + '-' + leaseToken);
+  const origin = await server(t, (req, res) => {
+    if (req.url.endsWith('/claim')) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(lease())); }
+    else { sent.push(req.url); res.writeHead(204); res.end(); }
+  });
+  const transport = createAuditTransport({ origin, key, allowLoopbackHttp: true });
+  await mkdir(retained, { recursive: true });
+  await assert.rejects(pollOnce(configuration, { transport }), /^Error: audit_retained_package_invalid$/);
+  await writeFile(join(retained, 'manifest.json'), '{"requestId":"another"}');
+  await assert.rejects(pollOnce(configuration, { transport }), /^Error: audit_retained_package_invalid$/);
+  assert.deepEqual(sent, []);
+});
+
 test('poll rejects server supplied roots URL command and cross-machine scope before capture', async t => {
   const { configuration } = await workspace(t);
   for (const change of [{ roots: ['/private'] }, { url: 'https://evil.test' }, { command: 'private' }, { machineId: '44444444-4444-4444-4444-444444444444' }]) {

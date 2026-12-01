@@ -46,6 +46,23 @@ test('shows five unread insights before revealing the older remainder', async ()
   expect(screen.getByText('Insight 7')).toBeVisible()
 })
 
+// Insight bodies are model output: markup in them must never reach the DOM as live elements.
+test('renders hostile markdown without script, event handlers or javascript links', () => {
+  data.insights = [
+    {
+      ...insight(1),
+      body: '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[click](javascript:alert(1)) **bold**',
+    },
+  ]
+  const { container } = renderFeed()
+
+  expect(screen.getByText('bold').tagName).toBe('STRONG')
+  expect(container.querySelector('script, img, [onerror]')).toBeNull()
+  expect(
+    [...container.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? ''),
+  ).not.toContainEqual(expect.stringMatching(/^javascript:/i))
+})
+
 test('does not add an older-insights disclosure when there are five unread insights', () => {
   data.insights = [1, 2, 3, 4, 5].map(insight)
   const { container } = renderFeed()

@@ -167,6 +167,23 @@ public sealed class PricingApplicationTests : IAsyncLifetime
             .Be("ruleDerived");
     }
 
+    // The trigger's DELETE branch: history goes only with its event, never on its own.
+    [Fact]
+    public async Task ApplicationHistory_RejectsDeletionExceptByCascadeFromItsEvent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _repository.RecordEstimatedEventAsync(Event("deleted"), ct);
+        var delete = async () => await _db.Database.ExecuteSqlRawAsync("DELETE FROM \"PricingApplications\"", ct);
+
+        (await delete.Should().ThrowAsync<PostgresException>())
+            .Which.MessageText.Should()
+            .Be("pricing_application_immutable");
+        (await _db.PricingApplications.CountAsync(ct)).Should().Be(1);
+
+        await _db.UsageEvents.ExecuteDeleteAsync(ct);
+        (await _db.PricingApplications.CountAsync(ct)).Should().Be(0);
+    }
+
     [Fact]
     public async Task RetainedFallback_StoresActuallySelectedCatalogAndEntry()
     {
