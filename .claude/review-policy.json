@@ -53,6 +53,7 @@
     ".github/scripts/assert_canonical_assets.py",
     ".github/workflows/ci.yml",
     "scripts/audit-replay-smoke.mjs",
+    "scripts/web-proxy-smoke.mjs",
     "tests/deploy-contract.test.mjs",
     "tests/docs-contract.test.mjs",
     "tests/audit-release-contract.test.mjs",
