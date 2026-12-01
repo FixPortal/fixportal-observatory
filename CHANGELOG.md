@@ -7,6 +7,14 @@ Dates are the release date, in UTC.
 
 ## [Unreleased]
 
+### Fixed
+
+- A provider or source purge running alongside ingest could delete a new event's daily
+  aggregate while keeping the event. Purges now hold event writers until they commit.
+- A day whose insight generation failed was skipped for good once a later day succeeded.
+  The catch-up now stops there and resumes on the next cycle.
+- `POST /api/insights/{id}/explain` answers 502 when the AI provider fails, instead of 500.
+
 ## [1.2.1] — 2026-10-25
 
 ### Changed
