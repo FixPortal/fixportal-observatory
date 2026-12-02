@@ -25,6 +25,11 @@ import { projectFiles } from './architecture.archunit'
 
 const TS_CONFIG = 'tsconfig.app.json'
 
+// The first rule to run builds the whole TypeScript project graph; later rules reuse it (a few ms).
+// Measured on a loaded host: 25s warm, 71s cold, against the old 15s per-test override. One ceiling
+// for the whole file, not per test; it is a diagnostic bound, not a performance assertion.
+const ARCH_TIMEOUT_MS = 120_000
+
 // Test files reach across layers by design; exclude them from layering rules.
 const EXCEPT_TESTS = { except: { withName: '*.test.*' } }
 
@@ -65,7 +70,7 @@ const FORBIDDEN_EDGES: readonly {
   { from: 'components', fromGlob: '**/components/**', to: 'pages', toGlob: '**/pages/**' },
 ]
 
-describe('architecture / layer isolation', () => {
+describe('architecture / layer isolation', { timeout: ARCH_TIMEOUT_MS }, () => {
   for (const edge of FORBIDDEN_EDGES) {
     it(`${edge.from} must not depend on ${edge.to}`, async () => {
       const violations = await projectFiles(TS_CONFIG)
@@ -75,11 +80,11 @@ describe('architecture / layer isolation', () => {
         .inFolder(edge.toGlob)
         .check()
       expect(violations).toEqual([])
-    }, 15_000)
+    })
   }
 })
 
-describe('architecture / cycles', () => {
+describe('architecture / cycles', { timeout: ARCH_TIMEOUT_MS }, () => {
   it('the whole src tree is free of import cycles', async () => {
     const violations = await projectFiles(TS_CONFIG)
       .inFolder('**/src/**')
@@ -87,5 +92,5 @@ describe('architecture / cycles', () => {
       .haveNoCycles()
       .check()
     expect(violations).toEqual([])
-  }, 15_000)
+  })
 })
