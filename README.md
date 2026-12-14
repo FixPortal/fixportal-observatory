@@ -41,6 +41,8 @@ docker compose up --build
 
 This starts PostgreSQL, the API, provider/pricing ingest, and the frontend at [http://localhost:4173](http://localhost:4173). The compose seed populates synthetic sample data; it is labelled `demo-seed` and is not a representation of provider billing. Optional GitHub billing uses `GITHUB_TOKEN` plus `GITHUB_BILLING_ORG`; the token needs the broader access listed in [provider setup](docs/provider-setup.md#compatibility-github-and-manual-sources).
 
+Compose defaults to the `fixportal-observatory` project. If you started it under a different project name, pass `-p <previous-project>` to each Compose command to keep using that project's `db-data` volume. When Compose used the checkout directory to choose its project name, use the original checkout directory name.
+
 For a manual run, install .NET SDK 10, Node `^22.22.2`, `^24.15.0`, or `>=26.0.0`, and PostgreSQL 16. The sweeper client needs Node 24 or later; see [Local producers](clients/README.md). The commands below reuse the Compose database and its local development credentials. Use `127.0.0.1`, not `localhost`: Compose publishes the port on IPv4 only, and on Windows `localhost` tries `::1` first, adding about 2 seconds to every new connection. The same applies to a `TEST_DB_CONNECTION` pointed at this database.
 
 The API cannot start without `DB_CONNECTION`: it throws `DB_CONNECTION configuration is missing.` at startup (`src/AiObservatory.Api/Program.cs:41-43`), and the ingest worker throws `DB_CONNECTION is required` (`src/AiObservatory.Ingest/Program.cs:34`). Set it in each shell that runs one of them.
