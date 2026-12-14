@@ -14,6 +14,10 @@ import { basename, join, resolve, sep } from 'node:path'
 
 const port = 18080 + (process.pid % 1000)
 const run = (args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+const runProxyContainer = (...args) => {
+  const name = 'observatory-web-proxy-smoke-' + randomBytes(6).toString('hex')
+  return run(['run', '--rm', '--name', name, '--add-host', 'api:127.0.0.1', ...args])
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'obs-proxy-'))
 const failures = []
@@ -45,14 +49,14 @@ try {
 
   // Unset key: nginx must still start (the API then answers 401).
   try {
-    run(['run', '--rm', '--add-host', 'api:127.0.0.1', image, 'nginx', '-t'])
+    runProxyContainer(image, 'nginx', '-t')
   } catch (e) {
     failures.push('unset key: nginx -t failed: ' + e.stderr)
   }
 
   // A key with a double quote: refused, naming the setting.
   try {
-    run(['run', '--rm', '--add-host', 'api:127.0.0.1', '-e', 'OBSERVATORY_API_KEY=ab"cd', image, 'nginx', '-t'])
+    runProxyContainer('-e', 'OBSERVATORY_API_KEY=ab"cd', image, 'nginx', '-t')
     failures.push('bad key: container started')
   } catch (e) {
     expect('bad key message', /OBSERVATORY_API_KEY contains a character/.test(String(e.stderr) + String(e.stdout)), true)
@@ -61,7 +65,7 @@ try {
   // An allow-list that cannot sit in server_name, or is empty: refused, naming the setting.
   for (const hosts of ['a;b', '']) {
     try {
-      run(['run', '--rm', '--add-host', 'api:127.0.0.1', '-e', 'OBSERVATORY_ALLOWED_HOSTS=' + hosts, image, 'nginx', '-t'])
+      runProxyContainer('-e', 'OBSERVATORY_ALLOWED_HOSTS=' + hosts, image, 'nginx', '-t')
       failures.push('bad host list ' + JSON.stringify(hosts) + ': container started')
     } catch (e) {
       expect('bad host list message ' + JSON.stringify(hosts), /OBSERVATORY_ALLOWED_HOSTS must be/.test(String(e.stderr) + String(e.stdout)), true)
@@ -71,19 +75,18 @@ try {
   // Every other character that would break the quoted nginx string is refused too.
   for (const key of ['ab$cd', 'ab cd', 'ab;cd', 'ab\\cd', "ab'cd"]) {
     try {
-      run(['run', '--rm', '--add-host', 'api:127.0.0.1', '-e', 'OBSERVATORY_API_KEY=' + key, image, 'nginx', '-t'])
+      runProxyContainer('-e', 'OBSERVATORY_API_KEY=' + key, image, 'nginx', '-t')
       failures.push('bad key ' + JSON.stringify(key) + ': container started')
     } catch (e) {
       expect('bad key message ' + JSON.stringify(key), /OBSERVATORY_API_KEY contains a character/.test(String(e.stderr) + String(e.stdout)), true)
     }
   }
 
-  const name = 'observatory-web-proxy-smoke-' + randomBytes(6).toString('hex')
-  containerId = run([
-    'run', '-d', '--rm', '--name', name, '--add-host', 'api:127.0.0.1',
+  containerId = runProxyContainer(
+    '-d',
     '-v', echoConf + ':/etc/nginx/conf.d/echo.conf:ro',
     '-e', 'OBSERVATORY_API_KEY=sekret', '-p', '127.0.0.1:' + port + ':80', image,
-  ]).trim()
+  ).trim()
   console.log('container ' + containerId)
   const post = async (headers, method = 'POST') => {
     for (let i = 0; i < 20; i++) {
