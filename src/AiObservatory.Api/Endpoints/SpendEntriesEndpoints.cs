@@ -537,9 +537,10 @@ public static class SpendEntriesEndpoints
 
         // An imported or provider-billed row is owned by its source: the next sweep reverts the
         // provider facts, and a re-import keeps a hand edit under the import's provenance. Only
-        // the classification, which neither rewrites, can be changed.
+        // the classification, which neither rewrites, can be changed. A portal row is different:
+        // this PATCH is how the portal feed itself corrects an amount it first posted as an estimate.
         if (
-            entry.Source != SpendSource.Manual
+            entry.Source is SpendSource.Csv or SpendSource.Api
             && (
                 req.OccurredOn is not null
                 || req.Amount is not null

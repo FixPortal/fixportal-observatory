@@ -14,6 +14,9 @@ Dates are the release date, in UTC.
 - A day whose insight generation failed was skipped for good once a later day succeeded.
   The catch-up now stops there and resumes on the next cycle.
 - `POST /api/insights/{id}/explain` answers 502 when the AI provider fails, instead of 500.
+- `PATCH /api/spend/entries/{id}` refused an amount, date or description change on a portal
+  entry, so a figure the portal first posted as an estimate could never be corrected. CSV
+  and provider-billed entries still accept only a vendor or category change.
 
 ## [1.2.1] — 2026-10-25
 

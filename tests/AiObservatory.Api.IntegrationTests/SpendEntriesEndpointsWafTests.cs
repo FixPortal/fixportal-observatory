@@ -518,7 +518,7 @@ public class SpendEntriesEndpointsWafTests(AiObservatoryApiFactory factory) : IC
 
     [Theory]
     [InlineData("Csv")]
-    [InlineData("Portal")]
+    [InlineData("Api")]
     public async Task PatchOfAnImportedEntryMayReclassifyButNotRewriteProviderFacts(string source)
     {
         using var client = factory.CreateAdminClient();
@@ -531,6 +531,23 @@ public class SpendEntriesEndpointsWafTests(AiObservatoryApiFactory factory) : IC
 
         rewrite.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         reclassify.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task PatchLetsThePortalFeedCorrectTheAmountOfItsOwnEntry()
+    {
+        using var client = factory.CreateAdminClient();
+        var ct = TestContext.Current.CancellationToken;
+        var (categoryId, vendorId) = await SeedCatalogAsync(client);
+        var id = await CreateEntryAsync(client, categoryId, vendorId, source: "Portal");
+
+        var response = await client.PatchAsJsonAsync($"/api/spend/entries/{id}", new { Amount = 7.5m }, ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var entries = await client.GetFromJsonAsync<JsonElement>($"/api/spend/entries?vendorId={vendorId}", ct);
+        var entry = entries.EnumerateArray().Should().ContainSingle().Subject;
+        entry.GetProperty("amount").GetDecimal().Should().Be(7.5m);
+        entry.GetProperty("source").GetString().Should().Be("portal");
     }
 
     [Fact]
