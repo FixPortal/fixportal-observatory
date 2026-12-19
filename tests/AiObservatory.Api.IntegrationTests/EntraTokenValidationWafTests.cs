@@ -31,9 +31,13 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
     private const string Instance = "https://login.microsoftonline.com/";
     private const string KeyId = "test-signing-key";
 
+    // Microsoft.Identity.Web caches the tenant's issuer validator, with the HTTP client that reads the
+    // signing keys, for the life of the process. A key per test would leave later tests reading the
+    // first test's disposed key, so the tenant has one key and nothing disposes it.
+    private static readonly RSA TenantKey = RSA.Create(2048);
+
     private static readonly string[] EntraVariables = ["AzureAd__Instance", "AzureAd__TenantId", "AzureAd__ClientId"];
 
-    private readonly RSA _tenantKey = RSA.Create(2048);
     private readonly RSA _foreignKey = RSA.Create(2048);
     private readonly AiObservatoryApiFactory _factory = new() { Environment = Environments.Production };
     private WebApplicationFactory<Program> _host = null!;
@@ -49,12 +53,12 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
             builder.ConfigureTestServices(services =>
             {
                 services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
-                    options.BackchannelHttpHandler = new TenantMetadata(_tenantKey)
+                    options.BackchannelHttpHandler = new TenantMetadata(TenantKey)
                 );
                 // Microsoft.Identity.Web's issuer validator downloads the tenant metadata over its own client.
                 services
                     .AddHttpClient(nameof(TenantMetadata))
-                    .ConfigurePrimaryHttpMessageHandler(() => new TenantMetadata(_tenantKey));
+                    .ConfigurePrimaryHttpMessageHandler(() => new TenantMetadata(TenantKey));
                 services.Configure<AadIssuerValidatorOptions>(o => o.HttpClientName = nameof(TenantMetadata));
             })
         );
@@ -70,7 +74,6 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
         }
         await _host.DisposeAsync();
         await _factory.DisposeAsync();
-        _tenantKey.Dispose();
         _foreignKey.Dispose();
     }
 
@@ -160,7 +163,7 @@ public sealed class EntraTokenValidationWafTests : IAsyncLifetime
                 IssuedAt = until.AddHours(-2),
                 Expires = until,
                 SigningCredentials = new SigningCredentials(
-                    new RsaSecurityKey(key ?? _tenantKey) { KeyId = KeyId },
+                    new RsaSecurityKey(key ?? TenantKey) { KeyId = KeyId },
                     SecurityAlgorithms.RsaSha256
                 ),
             }
