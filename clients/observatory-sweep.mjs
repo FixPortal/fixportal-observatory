@@ -420,7 +420,9 @@ function claudeUsage(usage) {
   const [iteration, ...others] = Array.isArray(usage.iterations) ? usage.iterations : []
   if (others.length > 0 || iteration?.type !== 'message' || !keys.every(key => usage[key] === 0 && Object.hasOwn(iteration, key))) { return usage }
   const figures = Object.fromEntries([...keys, 'cache_creation'].filter(key => Object.hasOwn(iteration, key)).map(key => [key, iteration[key]]))
-  return { ...usage, ...figures }
+  // Without the logged cache split too: it belongs to the zeroed total.
+  const { cache_creation: _split, ...rest } = usage
+  return { ...rest, ...figures }
 }
 
 // Preserve presence separately from the legacy usage counters' zero defaults.
