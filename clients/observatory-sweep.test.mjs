@@ -3158,6 +3158,13 @@ test('Claude usage zeroed at the top level is read from its single iteration', (
   )
   assert.deepEqual(record.claudePromptObservation, { promptTokens: 269533, valid: true })
 
+  // The iteration replaces the logged counters as a unit, so a logged split never contradicts its total.
+  const { cache_creation: _split, ...unsplit } = iteration
+  for (const split of [zeroed.cache_creation, { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 }]) {
+    const [total] = parseClaude(claudePromptRow({ ...zeroed, cache_creation: split, iterations: [unsplit] }))
+    assert.deepEqual([total.claudeInvalidCounters, total.cacheWriteTokens, Object.hasOwn(total, 'cacheWrite1hTokens')], [false, 1136, false])
+  }
+
   // Without one complete iteration the row stays contradictory, so its day is still held.
   const { input_tokens: _input, ...partial } = iteration
   for (const iterations of [undefined, [], [null], [partial], [iteration, iteration], [{ ...iteration, type: 'other' }]]) {
