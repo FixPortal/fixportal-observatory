@@ -281,7 +281,7 @@ test('Claude prompt version-6 cache is reparsed even at the same mtime and lost 
     await writeFile(path, claudePromptRow(COMPLETE_CLAUDE_PROMPT))
     const state = oldState()
     const scan = await scanRecords({ claudeHome: root }, state, new Set(['claude']), async () => files)
-    assert.equal(state.parseCacheVersion, 11)
+    assert.equal(state.parseCacheVersion, 12)
     assert.equal(scan.records[0].inputTokens, 100000)
     assert.equal(JSON.parse(buildDailySnapshots(scan.records, TEST_MACHINE)[0].rawPayload).context, 'prompt_le_100000')
     const missing = await scanRecords({ claudeHome: root }, oldState(), new Set(['claude']), async () => [{ path: join(root, 'unavailable.jsonl'), mtimeMs: 123 }])
@@ -477,7 +477,7 @@ for (const [name, unsafe, invalidCounters] of CLAUDE_SAFETY_CASES) {
           assert.equal(warnings[0].warning.includes(root), false)
           assert.ok(activity.indexOf(warnings[0]) < activity.findIndex(item => item.url))
           const state = JSON.parse(await readFile(statePath, 'utf8'))
-          assert.equal(state.parseCacheVersion, 11)
+          assert.equal(state.parseCacheVersion, 12)
           assert.equal(state.files.claude[path].records[0].inputTokens, 100000, 'old version7/8 same-mtime false-1970 usage must be reparsed')
           assert.equal(state.files.claude[path].records[0].date, '2026-10-22')
           if (invalidCounters) { assert.ok(state.files.claude[path].records.some(row => row.claudeInvalidCounters)) }
@@ -1288,7 +1288,7 @@ test('scanRecords rebuilds an unversioned matching-mtime cache instead of reusin
     const { records } = await scanRecords(cfg, state, new Set(['codex']))
 
     assert.deepEqual(records, [])
-    assert.equal(state.parseCacheVersion, 11)
+    assert.equal(state.parseCacheVersion, 12)
     assert.deepEqual(Array.from(state.files.codex[path].records), [])
     assert.equal(state.files.codex[path].incomplete, true)
   } finally {
@@ -1375,7 +1375,7 @@ test('scanRecords handles transcript histories larger than the engine argument l
   }
   const files = Array.from({ length: 200 }, (_, index) => ({ path: `claude-${index}.jsonl`, mtimeMs: 1 }))
   const state = {
-    parseCacheVersion: 11,
+    parseCacheVersion: 12,
     files: {
       claude: Object.fromEntries(files.map(file => [file.path, {
         mtimeMs: file.mtimeMs,
@@ -2067,7 +2067,7 @@ test('scanRecords reparses a version-2 cache instead of reusing its stale record
 
     assert.deepEqual(records, [])
     assert.deepEqual([...incompleteSources], ['codex'])
-    assert.equal(state.parseCacheVersion, 11)
+    assert.equal(state.parseCacheVersion, 12)
     assert.deepEqual(Array.from(state.files.codex[path].records), [])
     assert.equal(state.files.codex[path].incomplete, true)
   } finally {
@@ -3138,6 +3138,49 @@ test('Claude invalid counters hold only the key of that record day', () => {
   const snapshots = buildDailySnapshots(parseClaude(content), TEST_MACHINE)
   assert.deepEqual(snapshots.map(snapshot => snapshot.eventKey.split(':')[1]), ['2026-10-22', '2026-10-24'])
   assert.deepEqual(snapshots.holds.get(`claude-local@${TEST_MACHINE}`), [{ from: '2026-10-23', through: '2026-10-23' }])
+})
+
+test('Claude usage zeroed at the top level is read from its single iteration', () => {
+  // Shape of a real row: Claude Code zeroed the totals but kept the split and the iteration.
+  const iteration = {
+    input_tokens: 2, output_tokens: 1572, cache_read_input_tokens: 268395, cache_creation_input_tokens: 1136,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1136 }, type: 'message',
+  }
+  const zeroed = {
+    input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1136 }, service_tier: 'standard',
+  }
+  const [record] = parseClaude(claudePromptRow({ ...zeroed, iterations: [iteration] }))
+  assert.equal(record.claudeInvalidCounters, false)
+  assert.deepEqual(
+    [record.inputTokens, record.outputTokens, record.cacheReadTokens, record.cacheWriteTokens, record.cacheWrite1hTokens, record.serviceTier],
+    [2, 1572, 268395, 1136, 1136, 'standard'],
+  )
+  assert.deepEqual(record.claudePromptObservation, { promptTokens: 269533, valid: true })
+
+  // Without one complete iteration the row stays contradictory, so its day is still held.
+  const { input_tokens: _input, ...partial } = iteration
+  for (const iterations of [undefined, [], [null], [partial], [iteration, iteration], [{ ...iteration, type: 'other' }]]) {
+    assert.equal(parseClaude(claudePromptRow({ ...zeroed, iterations }))[0].claudeInvalidCounters, true)
+  }
+  // Totals that were recorded are never replaced.
+  const [kept] = parseClaude(claudePromptRow({ ...COMPLETE_CLAUDE_PROMPT, iterations: [iteration] }))
+  assert.deepEqual([kept.inputTokens, kept.outputTokens], [100000, 7])
+})
+
+test('parseClaude reads raw bytes exactly as it reads text', () => {
+  // scanRecords passes bytes, because a transcript can be longer than Node's longest string.
+  const rows = [
+    claudePromptRow(COMPLETE_CLAUDE_PROMPT, { id: 'm1', content: 'caf\u00e9 \u2028 \ud83d\ude00' }, '2026-10-22T12:00:00Z'),
+    '', '{"type":"assistant",',
+    claudePromptRow(COMPLETE_CLAUDE_PROMPT, { id: 'm2' }, '2026-10-23T12:00:00Z'),
+  ]
+  for (const text of [rows.join('\n'), `${rows.join('\r\n')}\n`, '']) {
+    const fromText = parseClaude(text)
+    const fromBytes = parseClaude(Buffer.from(text))
+    assert.deepEqual(fromBytes, fromText)
+    assert.deepEqual([fromBytes.incomplete, fromBytes.holdFrom], [fromText.incomplete, fromText.holdFrom])
+  }
 })
 
 test('Claude truncated row holds from the preceding valid row day', () => {
