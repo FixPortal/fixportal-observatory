@@ -32,7 +32,7 @@ const LOCAL_SOURCE_IDS = {
 // every file. Never bump alone: after the wipe an unreadable file has no cached
 // records, so scanRecords flags its source incomplete and main withholds that
 // source's corrections and tombstones until a complete scan succeeds.
-const PARSE_CACHE_VERSION = 11
+const PARSE_CACHE_VERSION = 12
 // Gemini Developer API standard-tier pricing changes above this documented prompt-token threshold.
 const GEMINI_LONG_CONTEXT_THRESHOLD = 200_000
 // The Grok CLI records each turn's cost as an integer tick count rather than a decimal. The
@@ -412,6 +412,17 @@ function checkedTokenSum(values) {
   return sum
 }
 
+// Claude Code can log a finished message with every top-level counter at zero while its one entry in
+// usage.iterations still carries the real figures (3 of 109,711 messages checked on 2026-12-27; all
+// others that had iterations agreed with them). Anything but one complete iteration is left as logged.
+function claudeUsage(usage) {
+  const keys = [...Object.values(CLAUDE_PROMPT_COUNTERS), 'output_tokens']
+  const [iteration, ...others] = Array.isArray(usage.iterations) ? usage.iterations : []
+  if (others.length > 0 || iteration?.type !== 'message' || !keys.every(key => usage[key] === 0 && Object.hasOwn(iteration, key))) { return usage }
+  const figures = Object.fromEntries([...keys, 'cache_creation'].filter(key => Object.hasOwn(iteration, key)).map(key => [key, iteration[key]]))
+  return { ...usage, ...figures }
+}
+
 // Preserve presence separately from the legacy usage counters' zero defaults.
 function claudePromptFacts(usage) {
   const facts = {}
@@ -520,7 +531,18 @@ function claudePromptContext(copies) {
   return candidate.claudePromptObservation.promptTokens <= 100000 ? 'prompt_le_100000' : 'prompt_gt_100000'
 }
 
-/** Parse Claude assistant-message usage for global message.id selection. */
+// Bytes are decoded one line at a time, so a transcript longer than Node's longest string can be read.
+function* transcriptLines(content) {
+  if (typeof content === 'string') { yield* content.split('\n'); return }
+  for (let start = 0; start < content.length;) {
+    const newline = content.indexOf(10, start)
+    const end = newline === -1 ? content.length : newline
+    yield content.toString('utf8', start, end)
+    start = end + 1
+  }
+}
+
+/** Parse Claude assistant-message usage, from text or raw bytes, for global message.id selection. */
 export function parseClaude(content) {
   const records = []
   let incomplete = false
@@ -529,17 +551,18 @@ export function parseClaude(content) {
   // ('' until there is one: the fault then holds the whole source).
   let lastDay = ''
   const hold = from => { incomplete = true; holdFrom = earlierHold(holdFrom, from) }
-  for (const line of content.split('\n')) {
+  for (const line of transcriptLines(content)) {
     if (!line.trim()) { continue }
     let row
     try { row = JSON.parse(line) } catch { hold(lastDay); continue }
     if (!row || typeof row !== 'object') { continue }
     const message = row.type === 'assistant' ? row.message : null
     if (!message || typeof message !== 'object' || !Object.hasOwn(message, 'usage')) { continue }
-    const usage = message.usage
+    const logged = message.usage
     const occurredAtUtc = claudeTimestamp(row.timestamp)
     if (occurredAtUtc) { lastDay = occurredAtUtc.slice(0, 10) }
-    if (!usage || typeof usage !== 'object' || Array.isArray(usage) || !occurredAtUtc) { hold(lastDay); continue }
+    if (!logged || typeof logged !== 'object' || Array.isArray(logged) || !occurredAtUtc) { hold(lastDay); continue }
+    const usage = claudeUsage(logged)
 
     const promptFacts = claudePromptFacts(usage)
     const promptObservation = claudePromptObservation(usage)
@@ -1819,7 +1842,7 @@ export async function scanRecords(cfg, state, enabled, discover = listJsonl) {
   if (enabled.has('claude')) {
     const root = join(cfg.claudeHome, 'projects')
     const files = await discover(root)
-    const result = await updateFileCache(files, state.files.claude, content => parseClaude(content))
+    const result = await updateFileCache(files, state.files.claude, content => parseClaude(content), path => readFile(path))
     state.files.claude = result.cache
     await noteScan('claude', root, result)
     for (const record of result.records) { records.push(record) }
