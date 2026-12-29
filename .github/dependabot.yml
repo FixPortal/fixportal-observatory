@@ -122,3 +122,19 @@ updates:
       # this ignore. Drop this entry then.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+
+  # Synced canonical lock files: bumps arrive by re-sync from fixportal-agents-skills.
+  - package-ecosystem: pip
+    directory: /.github/ai-smells
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
+
+  # Synced canonical lock files: bumps arrive by re-sync from fixportal-agents-skills.
+  - package-ecosystem: npm
+    directory: /.github/ai-smells/jscpd
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
