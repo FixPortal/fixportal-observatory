@@ -225,4 +225,112 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             .ValueKind.Should()
             .Be(JsonValueKind.Null);
     }
+
+    [Fact]
+    public async Task Reservations_survive_delivery_reordering_and_never_masquerade_as_free_calls()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.Factory.CreateAdminClient();
+        var run = $"manifest-{Guid.NewGuid():N}";
+        var query = $"{Route}?runId={run}&from=2026-12-01&until=2027-01-01";
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AiObservatoryDbContext>();
+        db.AdversarialReviewRuns.Add(
+            new AdversarialReviewRun
+            {
+                RunId = run,
+                Reviewer = "anthropic",
+                Model = "example",
+                ChunkCount = 2,
+                RecordedAt = Instant.FromUtc(2026, 12, 1, 0, 0),
+            }
+        );
+        await db.SaveChangesAsync(ct);
+        var plan = new ReviewCall(
+            Guid.NewGuid(),
+            run,
+            DateTimeOffset.Parse("2026-12-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            "anthropic",
+            "one",
+            "review",
+            "reviewer",
+            "unknown",
+            "planned",
+            [],
+            Chunk: "C1",
+            PlanId: Guid.NewGuid(),
+            PlanSize: 4
+        );
+        var skip = plan with { InvocationId = Guid.NewGuid(), Phase = "cross", Status = "skipped" };
+        var pending = plan with { InvocationId = Guid.NewGuid(), Actor = "two" };
+        var result = plan with
+        {
+            Status = "completed",
+            Funding = "subscription",
+            BilledUsd = 0m,
+            OccurredAt = plan.OccurredAt.AddSeconds(1),
+        };
+        foreach (var item in new[] { result, plan, skip, pending, skip })
+        {
+            (await client.PostAsJsonAsync(Route, item, ct)).IsSuccessStatusCode.Should().BeTrue();
+        }
+        (await client.PostAsJsonAsync(Route, skip with { BilledUsd = 0m }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync(Route, result with { PlanSize = 1 }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Conflict);
+        var report = await client.GetFromJsonAsync<JsonElement>(query, ct);
+        report.GetProperty("chunkGaps")[0].GetProperty("observed").GetInt32().Should().Be(1);
+        report.GetProperty("missingParticipants").GetArrayLength().Should().Be(0);
+        var counts = report.GetProperty("activity");
+        counts.GetProperty("declared").GetInt32().Should().Be(4);
+        counts.GetProperty("absent").GetInt32().Should().Be(1);
+        counts.GetProperty("pending").GetInt32().Should().Be(1);
+        counts.GetProperty("skipped").GetInt32().Should().Be(1);
+        report.GetProperty("calls").GetArrayLength().Should().Be(1);
+        report.GetProperty("knownUsd").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task A_session_checkpoint_can_grow_but_a_terminal_measurement_cannot_be_overwritten()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.Factory.CreateAdminClient();
+        var run = $"checkpoint-{Guid.NewGuid():N}";
+        var line = new ReviewModelUsage("model", 1, 2, 3, 4, 1);
+        var first = new ReviewCall(
+            Guid.NewGuid(),
+            run,
+            DateTimeOffset.UnixEpoch,
+            "anthropic",
+            "one",
+            "review",
+            "reviewer",
+            "unknown",
+            "incomplete",
+            [line],
+            EvidenceKey: Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+            Reason: "partial-messages"
+        );
+        var final = first with { Models = [line with { Output = 5 }], Status = "completed", Reason = null };
+        var sends = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.PostAsJsonAsync(Route, first, ct)));
+        sends.Should().OnlyContain(x => x.IsSuccessStatusCode);
+        (await client.PostAsJsonAsync(Route, first with { Models = [line with { Output = 1 }] }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Conflict);
+        (await client.PostAsJsonAsync(Route, final, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.PostAsJsonAsync(Route, first, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.PostAsJsonAsync(Route, final with { Models = [line] }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Conflict);
+        var report = await client.GetFromJsonAsync<JsonElement>(
+            $"{Route}?runId={run}&from=1970-01-01&until=1970-01-02",
+            ct
+        );
+        var calls = report.GetProperty("calls");
+        calls.GetArrayLength().Should().Be(1);
+        calls[0].GetProperty("revision").GetInt32().Should().Be(2);
+        calls[0].GetProperty("models")[0].GetProperty("output").GetInt32().Should().Be(5);
+    }
 }

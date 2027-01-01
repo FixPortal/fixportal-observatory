@@ -69,7 +69,8 @@ internal static class ReviewInvocationEndpoints
         && (c.Chunk == null || Label(c.Chunk))
         && (c.EvidenceKey == null || c.EvidenceKey.Length == 64 && c.EvidenceKey.All(char.IsAsciiHexDigitLower))
         && c.Funding is "subscription" or "api" or "unknown"
-        && c.Status is "completed" or "failed" or "incomplete" or "recovered"
+        && ValidPlan(c)
+        && c.Status is "completed" or "failed" or "incomplete" or "recovered" or "planned" or "skipped"
         && c.Reason
             is null
                 or "no-terminal"
@@ -85,6 +86,27 @@ internal static class ReviewInvocationEndpoints
         && c.Models is { Length: <= 32 }
         && c.Models.All(ValidLine)
         && c.Models.Select(m => m.Model).Distinct(StringComparer.OrdinalIgnoreCase).Count() == c.Models.Length;
+
+    // A reservation or explicit skip never contributes money or counts as a call.
+    private static bool ValidPlan(ReviewCall c)
+    {
+        if (c.PlanId == null)
+        {
+            return c.PlanSize == null && c.Status is not ("planned" or "skipped");
+        }
+        if (c.PlanId == Guid.Empty || c.PlanSize is not (>= 1 and <= 100000))
+        {
+            return false;
+        }
+        return c.Status is not ("planned" or "skipped")
+            || c.Models is { Length: 0 }
+                && c.BilledUsd == null
+                && c.ProviderUsd == null
+                && c.ClientUsd == null
+                && c.HeuristicUsd == null
+                && c.EvidenceKey == null
+                && c.Reason == null;
+    }
 
     private static bool Money(decimal? value) => value is null or >= 0 and <= 1000000000m;
 

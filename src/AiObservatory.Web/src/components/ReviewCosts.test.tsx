@@ -4,7 +4,10 @@ import { expect, test, vi } from 'vitest'
 import { getReviewCosts } from '../api/client'
 import { ReviewCosts } from './ReviewCosts'
 
-vi.mock('../api/client', () => ({ getReviewCosts: vi.fn() }))
+vi.mock('../api/client', () => ({
+  getReviewCosts: vi.fn(),
+  getSourceStatuses: vi.fn().mockResolvedValue([{ sourceId: 'demo', status: 'failing' }]),
+}))
 
 function calculate() {
   render(
@@ -28,6 +31,27 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
     knownUsd: null,
     unknownCalls: 1,
     partialCalls: 0,
+    activity: {
+      declared: 3,
+      absent: 1,
+      pending: 1,
+      skipped: 0,
+      inProgress: 0,
+      unplanned: 0,
+      measured: 0,
+      problemGroups: [],
+      excluded: [
+        {
+          invocationId: '2',
+          runId: 'r',
+          actor: 'a',
+          role: 'auditor',
+          phase: 'audit',
+          chunk: null,
+          status: 'planned',
+        },
+      ],
+    },
     calls: [
       {
         invocationId: '1',
@@ -45,7 +69,22 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
         clientUsd: 2,
         providerUsd: null,
         heuristicUsd: null,
-        models: [],
+        models: [
+          {
+            model: 'future',
+            input: 2,
+            output: 1,
+            read: 0,
+            write: 0,
+            write1h: 0,
+            apiUsd: null,
+            sourceId: 'demo',
+            snapshotId: null,
+            pricingDate: null,
+            rateKey: null,
+            gap: 'no-applicable-rate',
+          },
+        ],
       },
     ],
   })
@@ -56,6 +95,11 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
   expect(screen.getByText(/Subscription subset/)).toHaveTextContent(
     'Unknown · 1 recorded · 1 partial or unpriced',
   )
+  expect(screen.getByText('Incomplete accounting')).toBeVisible()
+  expect(screen.getByText(/Missing applicable pricing/)).toHaveTextContent('example / future')
+  expect(await screen.findByText(/Check pricing refresh/)).toHaveTextContent('demo · failing')
+  fireEvent.click(screen.getByText('Activity gaps and skips'))
+  expect(screen.getByText(/auditor \/ audit/)).toHaveTextContent('planned')
   expect(getReviewCosts).toHaveBeenCalledWith({
     from: '2026-12-01',
     until: '2027-01-01',

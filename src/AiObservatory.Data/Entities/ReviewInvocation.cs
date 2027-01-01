@@ -49,5 +49,7 @@ public sealed record ReviewCall(
     decimal? BilledUsd = null,
     decimal? HeuristicUsd = null,
     string? Reason = null,
-    string Producer = "generic"
+    string Producer = "generic",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PlanId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PlanSize = null
 );

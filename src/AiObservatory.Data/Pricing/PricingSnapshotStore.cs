@@ -393,7 +393,7 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
             _ => [],
         };
 
-    private static string? GetSourceId(Provider provider) =>
+    internal static string? GetSourceId(Provider provider) =>
         provider switch
         {
             Provider.OpenAI => PricingSourceIds.OpenAi,
