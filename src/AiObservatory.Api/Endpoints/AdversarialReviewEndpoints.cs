@@ -14,6 +14,7 @@ public static class AdversarialReviewEndpoints
     // ReSharper disable once UnusedMethodReturnValue.Global
     public static IEndpointRouteBuilder MapAdversarialReviewEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapReviewInvocations();
         app.MapPost(
                 "/adversarial-review/runs",
                 (AdversarialReviewRunRequest req, AdversarialReviewService svc, HttpContext ctx) =>
