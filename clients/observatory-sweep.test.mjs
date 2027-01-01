@@ -1,6 +1,7 @@
 // Self-check for the local usage sweeper's pure logic. Zero deps:
 //   node --test clients/observatory-sweep.test.mjs
 import { test } from 'node:test'
+import { createHash, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
@@ -4341,4 +4342,40 @@ test('a removal is not retried after the run loses its sweep lock', async () => 
     await withRecordingServer(recording, async () => { await runMainWith({ root, statePath, server: recording.server }) })
     assert.equal(machinePosts(recording.posts).filter(body => body.eventKey === vanished).length, 1)
   } finally { await removeTemp(root) }
+})
+test('review outbox claims before delivery and keeps later results through restart and wrong ACK', async t => {
+  const root = await makeTemp('reviews-')
+  t.after(() => removeTemp(root))
+  const url = 'https://observatory.example'
+  const dir = join(root, createHash('sha256').update(url).digest('hex'))
+  await mkdir(dir)
+  const id = randomUUID()
+  const file = join(dir, id+'.json')
+  const held = async () => true
+  const initial = { invocationId: id, planId: randomUUID(), planSize: 1, producer: 'review-driver',
+    runId: 'r', vendor: 'example', actor: 'a', role: 'reviewer', phase: 'p1', funding: 'unknown',
+    occurredAt: '2026-12-01T00:00:00.1234567+00:00', models: [], status: 'incomplete' }
+  await writeFile(file, JSON.stringify(initial))
+  const drain = post => sweep.drainReviewOutbox(root, url+'/', 'test', held, post)
+  const receipt = (invocationId = id) => Response.json({ invocationId, revision: 1 })
+  assert.equal((await drain(async () => new Response(null,{status:401}))).held, 1)
+  assert.deepEqual(await readdir(dir), [id+'.sending'])
+  assert.equal((await drain(async () => receipt(randomUUID()))).held, 1)
+  const delivered = []
+  const send = async (target, _, opts) => {
+    delivered.push([target, JSON.parse(opts.body).status])
+    if (delivered.length === 1) await writeFile(file, JSON.stringify({...initial, status:'completed'}))
+    return receipt()
+  }
+  assert.equal((await drain(send)).acknowledged, 1)
+  assert.deepEqual(await readdir(dir), [id+'.json'])
+  assert.equal((await drain(send)).acknowledged, 1)
+  assert.deepEqual(await readdir(dir), [])
+  assert.deepEqual(delivered.map(x=>x[1]), ['incomplete','completed'])
+  assert.equal(delivered[0][0],url+'/api/adversarial-review/invocations')
+  for (const extra of [{status:'recovered'}, {prompt:'forbidden'}, {models:[{model:'example', text:'forbidden'}]}]) {
+    await writeFile(join(dir,id+'.sending'), JSON.stringify({...initial,...extra}))
+    assert.equal((await drain(send)).held,1)
+  }
+  assert.equal(delivered.length,2)
 })

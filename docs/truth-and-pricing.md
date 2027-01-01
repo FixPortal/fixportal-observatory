@@ -132,3 +132,57 @@ call with a measured zero bill.
   multiple seats or many calls. Never infer a complete run from that match.
   The projection never writes general usage or spend. Do not add it to
   general totals or use participant estimates to fill holes automatically.
+
+### Proving coverage within a declared scope
+
+A producer can register an activity before execution on the same endpoint.
+Use a stable invocation UUID, a shared random `planId` and the immutable
+`planSize` for one run, chunk and vendor group. Declare expected primary
+attempts together before starting workers. Use another group for dynamically
+created work. A size of one is valid for an individual retry or follow-up.
+Keep the identifiers on every revision, including the final call.
+
+1. POST `planned` with reservation time, an empty model array and no money.
+2. Either POST `skipped` or advance the same UUID to `incomplete` with its
+   actual UTC start. Only the transition out of planned may move that time.
+3. Optionally checkpoint incomplete calls using `partial-messages` and a
+   stable evidence key. Keep one cumulative vector per model. Counters may
+   increase for that session. The report uses only the newest revision.
+4. Submit the completed or failed call. Measured terminal counters cannot
+   be overwritten. Missing dimensions can be filled without changing
+   previously measured values. A conflict returns 409 for investigation.
+
+These are declarations from authenticated producers. The server cannot
+detect a wholly invisible run. A gap can also indicate that the selected
+dates split a group. Expand the date range before concluding data was lost.
+Legacy calls work without plans. GET separates absent, pending, skipped,
+unfinished and unplanned activity. An independent check compares distinct
+reviewer chunks with recorded outcome counts. A skip contributes no call
+and no amount. A call with no price leaves a gap even if its bill was zero.
+
+The report includes catalog identity, content hash, rule version, pricing
+date and rate key for each resolved line. An active catalog first observed
+after the call date is excluded from this comparison. The dashboard surfaces
+missing rates and joins the existing source status and refresh warnings.
+Save a report with its evidence when comparing valuations over time. Repricing
+can change the current quote without changing historical counters.
+
+### Optional local delivery
+
+The scheduled `clients/observatory-sweep.mjs` client also accepts local live
+review journals. With an explicit OBSERVATORY_URL it reads the
+`~/.ai-observatory/review-outbox` directory (override with an absolute
+OBSERVATORY_REVIEW_OUTBOX). Use a private directory writable only by the
+local user. Under the lowercase SHA-256 hex digest of the canonical URL
+without trailing slashes, atomically publish each live payload as
+`<invocationId>.json`. This adapter accepts the bounded `review-driver`
+profile with plans. Any framework can instead use the authenticated HTTP
+contract directly. Keep credentials outside the files.
+
+Deploy the API first, then update the local client and producer. Dry runs
+leave files untouched. The client claims a file by renaming it to `.sending`
+under the sweep lock. Acknowledgement checks the ID and revision. A new
+update during the POST remains in a separate file. Failed claims stay local
+for retry. Inspect held records, restore connectivity or credentials and
+resolve permanent conflicts before replay. Never edit evidence to bypass
+a conflict. Keep recovered data out of the automatic delivery directory.
