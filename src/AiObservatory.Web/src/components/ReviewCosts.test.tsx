@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { getReviewCosts } from '../api/client'
 import { ReviewCosts } from './ReviewCosts'
@@ -123,4 +123,9 @@ test('distinguishes absent evidence from a free month', async () => {
   })
   calculate()
   expect(await screen.findByText(/No recorded invocations/)).toBeVisible()
+  const previous = vi.mocked(getReviewCosts).mock.calls.length
+  fireEvent.click(screen.getByRole('button', { name: 'Calculate' }))
+  await waitFor(() => {
+    expect(getReviewCosts).toHaveBeenCalledTimes(previous + 1)
+  })
 })

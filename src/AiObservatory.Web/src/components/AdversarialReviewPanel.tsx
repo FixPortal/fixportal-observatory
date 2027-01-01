@@ -288,6 +288,7 @@ function RunsList({ groups, isLoading, isError }: RunsListProps) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['adversarial-review-runs'] })
       void qc.invalidateQueries({ queryKey: ['adversarial-review-stats'] })
+      void qc.invalidateQueries({ queryKey: ['review-costs'] })
       setConfirmDeleteRunId(null)
     },
   })
