@@ -320,10 +320,35 @@ export const snoozeSuggestion = async (id: string, days: number): Promise<void> 
 export type ReviewRole = 'reviewer' | 'judge'
 
 export interface ReviewCostReport {
+  activity?: {
+    declared: number
+    absent: number
+    pending: number
+    skipped: number
+    inProgress: number
+    unplanned: number
+    measured: number
+    problemGroups: {
+      key: { runId: string; vendor: string; chunk: string | null; planId: string }
+      received: number
+      expected: number
+      conflict: boolean
+    }[]
+    excluded: {
+      invocationId: string
+      runId: string
+      actor: string
+      role: string
+      phase: string
+      chunk: string | null
+      status: string
+    }[]
+  }
   subscriptionUsd: number | null
   subscriptionCalls: number
   subscriptionGaps: number
   unknownFunding: number
+  chunkGaps?: { runId: string; reviewer: string; observed: number; chunkCount: number }[]
   participantRows?: number
   missingParticipants?: { runId: string; reviewer: string; role: string }[]
   knownUsd: number | null
@@ -354,6 +379,9 @@ export interface ReviewCostReport {
       write1h: number | null
       apiUsd: number | null
       gap: string | null
+      sourceId?: string | null
+      pricingRuleVersion?: string | null
+      snapshotHash?: string | null
       snapshotId: string | null
       pricingDate: string | null
       rateKey: string | null

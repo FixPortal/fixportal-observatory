@@ -43,7 +43,14 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             {
                 return prior.Revision;
             }
-            if (!CanUpgrade(Read(prior), call))
+            var previous = Read(prior);
+            // A delayed reservation or start can arrive after its result. Acknowledge
+            // only an empty predecessor whose forward transition would be valid.
+            if (IsDelayedStart(call, previous))
+            {
+                return prior.Revision;
+            }
+            if (!CanUpgrade(previous, call))
             {
                 return null;
             }
@@ -67,25 +74,76 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
 
     private static ReviewCall Read(ReviewInvocation row) => JsonSerializer.Deserialize<ReviewCall>(row.Payload, Json)!;
 
+    private static bool IsDelayedStart(ReviewCall call, ReviewCall previous) =>
+        call.Status is "planned" or "incomplete"
+        && call.Models.Length == 0
+        && call.Status != previous.Status
+        && CanUpgrade(call, previous);
+
     // Append an enrichment only. Replacing measured counters needs human resolution.
     private static bool CanUpgrade(ReviewCall old, ReviewCall next) =>
         old.Producer == next.Producer
         && old.RunId == next.RunId
-        && old.OccurredAt == next.OccurredAt
+        && old.PlanId == next.PlanId
+        && old.PlanSize == next.PlanSize
+        && (
+            old.OccurredAt == next.OccurredAt
+            || old.Status == "planned" && next.Status != "planned" && next.OccurredAt >= old.OccurredAt
+        )
         && old.Role == next.Role
         && old.Actor == next.Actor
         && old.Phase == next.Phase
         && old.Chunk == next.Chunk
         && old.Vendor == next.Vendor
         && (old.Funding == "unknown" || old.Funding == next.Funding)
-        && (old.Status == "incomplete" || old.Status == next.Status)
+        && (
+            old.Status == next.Status
+            || old.Status == "planned"
+            || old.Status == "incomplete" && next.Status is "failed" or "completed" or "recovered"
+        )
         && (old.EvidenceKey == null || old.EvidenceKey == next.EvidenceKey)
         && (old.BilledUsd == null || old.BilledUsd == next.BilledUsd)
         && (old.ProviderUsd == null || old.ProviderUsd == next.ProviderUsd)
         && (old.ClientUsd == null || old.ClientUsd == next.ClientUsd)
-        && (old.Models.Length == 0 || old.Models.SequenceEqual(next.Models))
-        && (old.Models.Length == 0 || old.Reason == next.Reason)
+        && PreservesCounters(old, next)
         && (old.HeuristicUsd == null || old.HeuristicUsd == next.HeuristicUsd);
+
+    private static bool PreservesCounters(ReviewCall old, ReviewCall next)
+    {
+        if (old.Models.Length == 0)
+        {
+            return true;
+        }
+        if (!Enriches(old, next))
+        {
+            return false;
+        }
+        return old.Reason == next.Reason
+            || old.Reason == "missing-dimensions" && next.Reason == null && !old.Models.SequenceEqual(next.Models)
+            || old is { Status: "incomplete", Reason: "partial-messages", EvidenceKey: not null }
+                && next.Status is "completed" or "failed";
+    }
+
+    private static bool Enriches(ReviewCall old, ReviewCall next)
+    {
+        var checkpoint = old is { Status: "incomplete", Reason: "partial-messages", EvidenceKey: not null };
+        if (!checkpoint && old.Models.Length != next.Models.Length)
+        {
+            return false;
+        }
+        bool Preserved(long? before, long? after) => before == null || before == after || checkpoint && after >= before;
+        return old.Models.All(m =>
+            next.Models.Any(n =>
+                m.Model == n.Model
+                && Preserved(m.Input, n.Input)
+                && Preserved(m.Output, n.Output)
+                && Preserved(m.Read, n.Read)
+                && Preserved(m.Write, n.Write)
+                && Preserved(m.HourlyWrites, n.HourlyWrites)
+                && (m.Context == null || m.Context == n.Context)
+            )
+        );
+    }
 
     public async Task<object> ReportAsync(
         string? runId,
@@ -123,11 +181,30 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                 r.Reviewer,
                 r.Role,
                 r.CostUnknown,
+                r.ChunkCount,
             })
             .ToListAsync(ct);
-        var current = rows.Select(r => (Row: r, Call: Read(r))).ToList();
+        var all = rows.Select(r => (Row: r, Call: Read(r))).ToList();
+        var current = all.Where(x => x.Call.Status is not ("planned" or "skipped")).ToList();
         var observed = current.Select(r => (r.Row.RunId, r.Row.Vendor, r.Call.Role)).ToHashSet();
         var missingParticipants = legacy.Where(r => !observed.Contains((r.RunId, r.Reviewer, r.Role))).ToList();
+        var chunkCounts = current
+            .Where(x => x.Call.Chunk != null)
+            .GroupBy(x => (x.Row.RunId, x.Row.Vendor, x.Call.Role))
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Call.Chunk).Distinct().Count());
+        // A lost whole group has no surviving plan member. Use the outcome
+        // chunk count as an independent cross-check for reviewer coverage.
+        var chunkGaps = legacy
+            .Where(p => p.Role == "reviewer" && p.ChunkCount > 0)
+            .Select(p => new
+            {
+                p.RunId,
+                p.Reviewer,
+                p.ChunkCount,
+                observed = chunkCounts.GetValueOrDefault((p.RunId, p.Reviewer, p.Role)),
+            })
+            .Where(p => p.observed != p.ChunkCount)
+            .ToList();
         var amounts = new List<(string Funding, decimal? Amount, bool Partial)>();
         foreach (var (row, call) in current)
         {
@@ -138,8 +215,10 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         var subscriptions = amounts.Where(x => x.Funding == "subscription").ToList();
         return new
         {
+            activity = Activity(all.Select(x => x.Call).ToList()),
             participantRows = legacy.Count,
             missingParticipants,
+            chunkGaps,
             knownUsd = KnownSum(amounts.Select(x => x.Amount)),
             subscriptionUsd = KnownSum(subscriptions.Select(x => x.Amount)),
             subscriptionCalls = subscriptions.Count,
@@ -148,6 +227,65 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             unknownCalls = amounts.Count(x => x.Amount == null),
             partialCalls = amounts.Count(x => x.Partial),
             calls,
+        };
+    }
+
+    // Scope is the selected window. An absent slot may have fallen outside it.
+    // Never infer run-wide completeness from all *received* records being priced.
+    private static object Activity(List<ReviewCall> records)
+    {
+        var groups = records
+            .Where(c => c.PlanId.HasValue)
+            .GroupBy(c => new
+            {
+                c.RunId,
+                c.Chunk,
+                Vendor = c.Vendor.ToLowerInvariant(),
+                c.PlanId,
+            })
+            .Select(g => new
+            {
+                g.Key,
+                Received = g.Count(),
+                Expected = g.Max(c => c.PlanSize!.Value),
+                Conflict = g.Select(c => c.PlanSize).Distinct().Skip(1).Any() || g.Count() > g.Max(c => c.PlanSize),
+            })
+            .ToList();
+        var excluded = records
+            .Where(c => c.Status is "planned" or "skipped")
+            .Select(c => new
+            {
+                c.InvocationId,
+                c.RunId,
+                c.Vendor,
+                c.Actor,
+                c.Role,
+                c.Phase,
+                c.Chunk,
+                c.Status,
+            });
+        return new
+        {
+            declared = groups.Sum(g => (long)g.Expected),
+            absent = groups.Sum(g => Math.Max(0L, (long)g.Expected - g.Received)),
+            pending = records.Count(c => c.Status == "planned"),
+            skipped = records.Count(c => c.Status == "skipped"),
+            inProgress = records.Count(c => c.Status == "incomplete"),
+            unplanned = records.Count(c => c.PlanId == null),
+            measured = records.Count(c =>
+                c.Models.Length > 0
+                && c.Models.All(m =>
+                    m.Input.HasValue
+                    && m.Output.HasValue
+                    && m.Read.HasValue
+                    && m.Write.HasValue
+                    && (m.Write == 0 || m.HourlyWrites.HasValue)
+                )
+                && c.Status is "completed" or "recovered"
+                && c.Reason == null
+            ),
+            problemGroups = groups.Where(g => g.Expected != g.Received || g.Conflict),
+            excluded,
         };
     }
 
@@ -162,6 +300,9 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         CancellationToken ct
     )
     {
+        var sourceId = Enum.TryParse<Provider>(c.Vendor, true, out var provider)
+            ? PricingSnapshotStore.GetSourceId(provider)
+            : null;
         var lines = new List<object>();
         decimal? subtotal = null;
         int priced = 0;
@@ -194,16 +335,20 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                     m.Context,
                     apiUsd = quote?.Quote.CostUsd,
                     catalogObservedAt = catalog?.RetrievedAt.ToString(),
+                    sourceId,
                     quote?.SnapshotId,
+                    quote?.SnapshotHash,
+                    quote?.PricingRuleVersion,
                     quote?.PricingDate,
                     quote?.RateKey,
-                    gap = quote != null ? null : Gap(c, m),
+                    gap = quote == null ? Gap(c, m, catalog) : null,
                 }
             );
         }
         var view = new
         {
             c.InvocationId,
+            c.PlanId,
             c.Producer,
             c.RunId,
             c.Actor,
@@ -232,8 +377,12 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         );
     }
 
-    private static string Gap(ReviewCall c, ReviewModelUsage m)
+    private static string Gap(ReviewCall c, ReviewModelUsage m, PricingSnapshot? catalog)
     {
+        if (catalog != null)
+        {
+            return "catalog-postdates-call";
+        }
         if (m.Input == null || m.Output == null || m.Read == null || m.Write == null)
         {
             return "missing-counters";

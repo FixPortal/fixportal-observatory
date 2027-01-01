@@ -1,10 +1,90 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { getReviewCosts, type ReviewCostReport } from '../api/client'
+import { getSourceStatuses, getReviewCosts, type ReviewCostReport } from '../api/client'
 import { Button } from '../design/Button'
 
 const usd = (n: number | null) =>
   n == null ? 'Unknown' : n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toFixed(2)
+
+function PricingHealth({ sources }: { readonly sources: Set<string> }) {
+  const statuses = useQuery({ queryKey: ['source-statuses'], queryFn: getSourceStatuses })
+  if (statuses.isError) return <p role="alert">Pricing refresh status unavailable.</p>
+  const degraded =
+    statuses.data?.filter((s) => sources.has(s.sourceId) && s.status !== 'fresh') ?? []
+  if (!degraded.length) return null
+  return (
+    <p role="alert">
+      Check pricing refresh. {degraded.map((s) => s.sourceId + ' · ' + s.status).join(', ')}.
+      Retained rates may still apply.
+    </p>
+  )
+}
+
+function Coverage({ data }: { readonly data: ReviewCostReport }) {
+  const a = data.activity
+  if (!a) return <p>Expected activity unknown.</p>
+  const gaps =
+    a.pending +
+    a.absent +
+    a.inProgress +
+    data.unknownCalls +
+    data.partialCalls +
+    (data.missingParticipants?.length ?? 0)
+  let label = 'All declared activities accounted for in this window'
+  if (!a.declared || a.unplanned) label = 'Expected activity only partly known'
+  if (gaps || a.problemGroups.length || data.chunkGaps?.length) label = 'Incomplete accounting'
+  const missingRates = new Set(
+    data.calls.flatMap((c) =>
+      c.models
+        .filter((m) => m.gap === 'no-applicable-rate' || m.gap === 'catalog-postdates-call')
+        .map((m) => c.vendor + ' / ' + m.model),
+    ),
+  )
+  const sources = new Set(
+    data.calls.flatMap((c) => c.models.flatMap((m) => (m.sourceId ? [m.sourceId] : []))),
+  )
+  return (
+    <>
+      <p>
+        <strong>{label}</strong> · {a.declared} planned · {a.pending} pending · {a.absent} absent
+        from selection · {a.skipped} skipped · {a.inProgress} unfinished · {a.unplanned} without
+        plan
+      </p>
+      <p>
+        Complete usage counters for {a.measured} of {data.calls.length} recorded calls. Plans cover
+        declared activities only.
+      </p>
+      {data.chunkGaps?.map((c) => (
+        <p key={JSON.stringify(c)}>
+          {c.runId} · {c.reviewer} · Calls recorded for {c.observed} of {c.chunkCount} reported
+          chunks in this window.
+        </p>
+      ))}
+      {!!sources.size && <PricingHealth sources={sources} />}
+      {!!missingRates.size && (
+        <p role="alert">Missing applicable pricing for {[...missingRates].join(', ')}.</p>
+      )}
+      {(!!a.excluded.length || !!a.problemGroups.length) && (
+        <details>
+          <summary>Activity gaps and skips</summary>
+          <ul>
+            {a.problemGroups.map((g) => (
+              <li key={JSON.stringify(g.key)}>
+                {g.key.runId} {g.key.chunk} · {g.key.vendor} · {g.received} of {g.expected} in
+                window {g.conflict && ' · inconsistent plan'}
+              </li>
+            ))}
+            {a.excluded.map((c) => (
+              <li key={c.invocationId}>
+                {c.runId} {c.chunk} · {c.actor} · {c.role} / {c.phase} · {c.status}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}
 
 function CallResults({ data }: { readonly data: ReviewCostReport }) {
   if (!data.calls.length) return <p>No recorded invocations for this selection. Cost is unknown.</p>
@@ -62,6 +142,7 @@ function CallResults({ data }: { readonly data: ReviewCostReport }) {
                         Input {m.input ?? '—'} · output {m.output ?? '—'} · cache reads{' '}
                         {m.read ?? '—'} · writes {m.write ?? '—'} (1h {m.write1h ?? '—'})<br />
                         {m.rateKey} {m.pricingDate} {m.snapshotId}
+                        {m.pricingRuleVersion && <> · rule {m.pricingRuleVersion}</>}
                       </details>
                     ))}
                     {c.reason}
@@ -143,6 +224,7 @@ export function ReviewCosts() {
       {report.data && !report.isError && (
         <>
           <CallResults data={report.data} />
+          <Coverage data={report.data} />
           {!!report.data.missingParticipants?.length && (
             <details>
               <summary>
