@@ -1921,6 +1921,77 @@ export async function scanRecords(cfg, state, enabled, discover = listJsonl) {
   return { records, incompleteSources, emptySources, holds, heldFiles, provableFrom }
 }
 
+// Only the typed journal may enter the automated lane. Historical imports
+// require an explicit send. Preserve the original wire decimals after validation.
+const reviewLabels = ['producer', 'runId', 'actor', 'vendor', 'role', 'phase', 'chunk', 'funding', 'status', 'reason']
+const reviewMoney = ['clientUsd', 'providerUsd', 'billedUsd', 'heuristicUsd']
+const reviewCounters = ['input', 'output', 'read', 'write', 'write1h']
+const reviewKeys = new Set([...reviewLabels, ...reviewMoney, 'invocationId', 'planId', 'planSize', 'models', 'occurredAt', 'evidenceKey'])
+const reviewModelKeys = new Set(['model', 'context', ...reviewCounters])
+const reviewUuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/
+const reviewLabel = value => typeof value === 'string' && /^[a-zA-Z0-9_.:+-][a-zA-Z0-9_.:/+-]{0,199}$/.test(value) && !value.includes(':/')
+const optionalCount = n => n == null || (Number.isSafeInteger(n) && n >= 0 && n <= 1e12)
+
+function validReviewRecord(call, id) {
+  return call?.producer === 'review-driver' && call.invocationId === id &&
+    Object.keys(call).every(key => reviewKeys.has(key)) &&
+    ['planned','incomplete','completed','failed','skipped'].includes(call.status) &&
+    reviewLabels.every(k => call[k] == null || reviewLabel(call[k])) &&
+    reviewMoney.every(k => call[k] == null || (Number.isFinite(call[k]) && call[k] >= 0 && call[k] <= 1e9)) &&
+    (call.evidenceKey == null || (typeof call.evidenceKey === 'string' && /^[a-f0-9]{64}$/.test(call.evidenceKey))) &&
+    typeof call.occurredAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(call.occurredAt) &&
+    typeof call.planId === 'string' && reviewUuid.test(call.planId) && Number.isInteger(call.planSize) && call.planSize > 0 &&
+    Array.isArray(call.models) && call.models.length <= 32 && call.models.every(m =>
+      m && Object.keys(m).every(k => reviewModelKeys.has(k)) && reviewLabel(m.model) &&
+      (m.context == null || ['short','long'].includes(m.context)) && reviewCounters.every(k => optionalCount(m[k])))
+}
+
+// The existing per-destination sweep lock serializes consumers. The producer
+// publishes by atomic replace. Claim before reading so a terminal result
+// written during an HTTP request cannot be removed by that request's ACK.
+export async function drainReviewOutbox(root, destination, apiKey, stillHeld, post = observatoryFetch) {
+  const url = observatoryUrl(destination)
+  const dir = join(root, createHash('sha256').update(url).digest('hex'))
+  const result = { acknowledged: 0, held: 0 }
+  let entries
+  try { entries = await readdir(dir, { withFileTypes: true }) }
+  catch (error) { if (error.code === 'ENOENT') return result; throw error }
+  const files = entries.filter(e => e.isFile() && /\.(sending|json)$/.test(e.name))
+    .map(e => e.name).sort().reverse()
+  const blocked = new Set()
+  for (const name of files) {
+    const id = name.split('.')[0]
+    if (!reviewUuid.test(id) || ![id+'.json', id+'.sending'].includes(name)) continue
+    if (!await stillHeld()) break
+    const path = join(dir, id+'.sending')
+    if (blocked.has(id)) { result.held++; continue }
+    try {
+      if (name.endsWith('.json')) await rename(join(dir, name), path)
+      if ((await stat(path)).size > 32768) throw new Error('oversize')
+      const body = await readFile(path, 'utf8')
+      if (!validReviewRecord(JSON.parse(body), id)) throw new Error('invalid')
+      const response = await post(url+'/api/adversarial-review/invocations', apiKey, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      }, stillHeld)
+      if (!response.ok) {
+        result.held++
+        blocked.add(id)
+        if ([401,403,404,429].includes(response.status) || response.status >= 500) break
+        continue
+      }
+      const receipt = await response.json()
+      if (receipt.invocationId !== id || !Number.isSafeInteger(receipt.revision) || receipt.revision < 1) throw new Error('bad receipt')
+      if (!await stillHeld()) break
+      await unlink(path)
+      result.acknowledged++
+    } catch {
+      result.held++
+      blocked.add(id)
+    }
+  }
+  return result
+}
+
 export async function main(options = {}) {
   if (!process.env.OBSERVATORY_API_KEY) { console.error('OBSERVATORY_API_KEY not set; nothing to do.'); process.exit(0) }
   const statePath = process.env.OBSERVATORY_STATE ?? join(homedir(), '.ai-observatory', 'sweep-state.json')
@@ -1932,7 +2003,14 @@ export async function main(options = {}) {
       machineLabel(process.env.OBSERVATORY_MACHINE ?? hostname()),
       options.lockDir,
     ))
-  try { await sweepOnce(options, statePath, lock) } finally { await lock.release() }
+  try {
+    await sweepOnce(options, statePath, lock)
+    if (lock.locked && !DRY_RUN && process.env.OBSERVATORY_URL) {
+      const dir = process.env.OBSERVATORY_REVIEW_OUTBOX ?? join(homedir(), '.ai-observatory', 'review-outbox')
+      const receipt = await drainReviewOutbox(dir, process.env.OBSERVATORY_URL, process.env.OBSERVATORY_API_KEY, () => lock.stillHeld())
+      if (receipt.held) console.error('Review delivery incomplete. Inspect pending review evidence and source credentials.')
+    }
+  } finally { await lock.release() }
 }
 
 async function sweepOnce({ discover = listJsonl, now = () => new Date() }, statePath, lock) {
