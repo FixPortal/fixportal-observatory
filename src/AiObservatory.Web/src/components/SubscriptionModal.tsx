@@ -172,7 +172,7 @@ export function SubscriptionModal({ open, onClose }: Props) {
   }
 
   function openEdit(sub: Subscription) {
-    editExtraUsageCost.current = sub.extraUsageCost ?? null
+    editExtraUsageCost.current = sub.extraUsageCost
     dispatch({ type: 'OPEN_EDIT', sub })
   }
 
