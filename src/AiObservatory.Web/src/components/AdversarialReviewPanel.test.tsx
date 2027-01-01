@@ -61,9 +61,9 @@ function run(p: Partial<AdversarialReviewRun>): AdversarialReviewRun {
   }
 }
 
-function renderPanel() {
+function renderPanel(client = new QueryClient()) {
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <AdversarialReviewPanel />
     </QueryClientProvider>,
   )
@@ -285,7 +285,10 @@ describe('AdversarialReviewPanel sweep removal', () => {
   })
 
   test('requires a confirm click before calling the delete API', async () => {
-    renderPanel()
+    const client = new QueryClient()
+    const reportKey = ['review-costs', { from: '2026-08-01', until: '2026-09-01' }]
+    client.setQueryData(reportKey, { knownUsd: 1 })
+    renderPanel(client)
 
     fireEvent.click(screen.getByRole('button', { name: /Removable run/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Remove sweep' }))
@@ -294,6 +297,7 @@ describe('AdversarialReviewPanel sweep removal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }))
     await waitFor(() => {
       expect(deleteAdversarialReviewRun).toHaveBeenCalledWith('R1', expect.anything())
+      expect(client.getQueryState(reportKey)?.isInvalidated).toBe(true)
     })
   })
 })

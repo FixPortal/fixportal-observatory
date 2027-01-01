@@ -195,12 +195,22 @@ export function ReviewCosts() {
             const v = input.get(name)
             return typeof v === 'string' ? v.trim() : ''
           }
-          setRange({
+          const selection = {
             from: field('from'),
             until: field('until'),
             runId: field('runId'),
             vendor: field('vendor'),
-          })
+          }
+          if (
+            range?.from === selection.from &&
+            range.until === selection.until &&
+            range.runId === selection.runId &&
+            range.vendor === selection.vendor
+          ) {
+            void report.refetch()
+          } else {
+            setRange(selection)
+          }
         }}
       >
         <label>
@@ -221,7 +231,7 @@ export function ReviewCosts() {
       {report.isError && (
         <p role="alert">Cost evidence unavailable. Check the dates and server connection.</p>
       )}
-      {report.data && !report.isError && (
+      {report.isSuccess && !report.isFetching && (
         <>
           <CallResults data={report.data} />
           <Coverage data={report.data} />
