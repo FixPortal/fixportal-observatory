@@ -30,10 +30,11 @@ import type {
 } from './adversarialReviewSort'
 import { GitHubSortableHeader } from './GitHubSortableHeader'
 import { SearchIcon } from '../design/SearchIcon'
+import { ReviewCosts } from './ReviewCosts'
 import { SeatsTab } from './SeatsTab'
 
 const PUTATIVE_NOTE =
-  '~ putative cost — estimated from a combined token count (subscription model, no exact per-call billing)'
+  '~ legacy Anthropic estimate. Other legacy amounts have no verified valuation basis.'
 
 // recordedAt is a UTC (Z-suffixed) NodaTime Instant. Slicing the string showed the UTC
 // wall-clock as if local (an hour early under BST); format it in the viewer's local zone.
@@ -50,8 +51,7 @@ function formatRecordedAt(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace('T', ' ') : RECORDED_AT_FMT.format(d)
 }
 
-// Anthropic reviewer/judge costs are blended estimates from the Agent tool's
-// combined token count; OpenAI and Google costs are exact from their APIs.
+// Legacy convention only. No vendor label proves that a dollar figure was billed.
 function isPutativeCost(reviewer: string): boolean {
   return reviewer === 'anthropic'
 }
@@ -508,6 +508,12 @@ export function AdversarialReviewPanel() {
           role="tabpanel"
           aria-labelledby="adversarial-review-tab-overview"
         >
+          <ReviewCosts />
+          <p className="panel-note">
+            Complete refers to workflow participation. Legacy participant costs may be estimates.
+            Missing calls and unknown amounts are excluded. These figures do not establish billed
+            spend.
+          </p>
           <div className="panel">
             <div className="panel-title">Stats by reviewer &amp; model</div>
             <StatsTable stats={stats} isLoading={statsLoading} isError={statsError} />

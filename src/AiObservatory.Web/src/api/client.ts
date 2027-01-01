@@ -319,6 +319,60 @@ export const snoozeSuggestion = async (id: string, days: number): Promise<void> 
 
 export type ReviewRole = 'reviewer' | 'judge'
 
+export interface ReviewCostReport {
+  subscriptionUsd: number | null
+  subscriptionCalls: number
+  subscriptionGaps: number
+  unknownFunding: number
+  participantRows?: number
+  missingParticipants?: { runId: string; reviewer: string; role: string }[]
+  knownUsd: number | null
+  unknownCalls: number
+  partialCalls: number
+  calls: {
+    invocationId: string
+    runId: string
+    actor: string
+    chunk: string | null
+    phase: string
+    role: string
+    vendor: string
+    status: string
+    funding: string
+    reason: string | null
+    occurredAt: string
+    billedUsd: number | null
+    clientUsd: number | null
+    providerUsd: number | null
+    heuristicUsd: number | null
+    models: {
+      model: string
+      input: number | null
+      output: number | null
+      read: number | null
+      write: number | null
+      write1h: number | null
+      apiUsd: number | null
+      gap: string | null
+      snapshotId: string | null
+      pricingDate: string | null
+      rateKey: string | null
+    }[]
+  }[]
+}
+
+export const getReviewCosts = (range: {
+  from: string
+  until: string
+  runId: string
+  vendor: string
+}) =>
+  getJson<ReviewCostReport>('/adversarial-review/invocations', {
+    ...range,
+    runId: range.runId || undefined,
+    vendor: range.vendor || undefined,
+  })
+
 export interface AdversarialReviewRun {
   id: string
   reviewer: string

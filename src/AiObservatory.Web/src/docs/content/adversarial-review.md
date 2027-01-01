@@ -4,8 +4,9 @@ The Adversarial Review tab records the cost, output and quality of multi-reviewe
 
 ## What the tab holds
 
-Observatory does not run reviews. External review tooling runs a panel and then reports the result to Observatory over HTTP (see [Recording data](#recording-data)). The tab shows two kinds of record:
+Observatory does not run reviews. External review tooling runs a panel and then reports the result to Observatory over HTTP (see [Recording data](#recording-data)). The tab shows three kinds of record:
 
+- **Invocations.** One call per attempt, with one or more model totals when available. See [Comparing API costs](#comparing-api-costs).
 - **Run rows.** One row per participant per run: a reviewer, or the judge. Rows that share a run id form one panel run (the UI calls a run a "sweep").
 - **Finding rows.** Optional, per run: one row per distinct finding, with who raised it, its severity, its final outcome, and how other participants assessed it. Finding rows are what make the Seats view possible.
 
@@ -24,6 +25,16 @@ The tab has two views, chosen with the tab buttons at the top: **Overview** and 
 | Accepted    | Raised issues that survived adjudication.                                                                    |
 | Seat        | A reviewer model, identified by the `model` string. Seats are compared across runs on the Seats view.        |
 | Panel       | The set of reviewer vendors plus the judge in a run.                                                         |
+
+## Comparing API costs
+
+Open **API equivalent by invocation**, enter UTC dates (end exclusive, up to 366 days), then optionally limit by run ID or vendor. The range uses call start times. A calendar month may span subscription renewals.
+
+The known amount adds the priced model lines once using standard global API token rates. The subscription subset includes only calls identified as subscription-backed. Calls with unknown funding stay in the overall comparison. Partial calls contribute whatever lines can be priced. Unpriced calls contribute no amount. An entirely unpriced selection shows Unknown. Zero means a recorded zero on the specified basis.
+
+Expand **Contributing calls** for roles, phases, cache tokens and pricing evidence. Billed, provider, client and heuristic figures describe different evidence about the same activity. Never add those columns or general usage to this amount. Tools, negotiated terms, regional premiums and subscription fees fall outside this comparison.
+
+Participant coverage compares legacy outcome rows recorded during the window against calls with the same run, vendor and role. Completion of a workflow or one matching call cannot establish that every attempt was captured. A participant recorded on another day can fall outside the comparison.
 
 ## Overview view
 
