@@ -31,7 +31,7 @@ public sealed class ClaudePricingSource : IPricingSource, IDisposable
         "claude-opus-4-5",
         "claude-sonnet-5",
     ];
-    private static readonly string[] RequiredFastModels = ["claude-opus-5", "claude-opus-4-8"];
+
     private readonly IClock _clock;
     private readonly FirstPartyDocumentFetcher _fetcher;
 
@@ -117,13 +117,17 @@ public sealed class ClaudePricingSource : IPricingSource, IDisposable
         ValidateGeography(document);
         ApplyFastRates(entries, TableRows(lines, "### Fast mode pricing", FastColumns));
         ApplyBatchRates(entries, TableRows(lines, "### Batch processing", BatchColumns));
+        // The current table retires 4.8 fast mode. Keep the older fixture's coverage guard.
+        string[] requiredFastModels = entries.ContainsKey(("claude-opus-5-6", null))
+            ? ["claude-opus-5", "claude-opus-5-6"]
+            : ["claude-opus-5", "claude-opus-4-8"];
         if (
             RequiredModels.Any(model =>
                 !entries.TryGetValue((model, null), out var entry)
                 || entry.BatchInput is null
                 || entry.BatchOutput is null
             )
-            || RequiredFastModels.Any(model =>
+            || requiredFastModels.Any(model =>
                 !entries.TryGetValue((model, null), out var entry)
                 || entry.FastInput is null
                 || entry.FastOutput is null
@@ -197,7 +201,11 @@ public sealed class ClaudePricingSource : IPricingSource, IDisposable
         {
             ["5-minute cache write"] = "1.25x base input price",
             ["1-hour cache write"] = "2x base input price",
-            ["Cache read (hit)"] = "0.1x base input price",
+            ["Cache read (hit)"] = rows.Any(row =>
+                row[0] == "Cache read (hit)" && row[1] == "0.025x to 0.1x base input price"
+            )
+                ? "0.025x to 0.1x base input price"
+                : "0.1x base input price",
         };
         if (
             rows.Count != expected.Count
@@ -332,6 +340,9 @@ public sealed class ClaudePricingSource : IPricingSource, IDisposable
     private static bool IsPresentationQualifier(string? qualifier) =>
         qualifier
             is null
+                or " ([limited availability](https://support.claude.com/articles/14604842))"
+                or " ([retired, except on Claude Models on Google Cloud (Google managed) and Bedrock](https://platform.claude.com/docs/en/about-claude/model-deprecations))"
+                or " ([retired, except on Amazon Bedrock (bedrock-runtime)](https://platform.claude.com/docs/en/about-claude/model-deprecations))"
                 or " ([limited availability](https://anthropic.com/glasswing))"
                 or " ([limited availability](https://support.claude.com/en/articles/14604842))"
                 or " ([retired, except on Bedrock and Google Cloud](https://platform.claude.com/docs/en/about-claude/model-deprecations))"
