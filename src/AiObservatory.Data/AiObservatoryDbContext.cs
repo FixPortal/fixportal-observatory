@@ -39,6 +39,8 @@ public class AiObservatoryDbContext(DbContextOptions<AiObservatoryDbContext> opt
     public DbSet<BudgetRule> BudgetRules => Set<BudgetRule>();
     public DbSet<BudgetAlertClaim> BudgetAlertClaims => Set<BudgetAlertClaim>();
     public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
+    public DbSet<ReviewInvocation> ReviewInvocations => Set<ReviewInvocation>();
+    public DbSet<DeletedReview> DeletedReviews => Set<DeletedReview>();
     public DbSet<AdversarialReviewRun> AdversarialReviewRuns => Set<AdversarialReviewRun>();
     public DbSet<AdversarialReviewFinding> AdversarialReviewFindings => Set<AdversarialReviewFinding>();
     public DbSet<AdversarialReviewFindingParticipant> AdversarialReviewFindingParticipants =>
@@ -593,6 +595,23 @@ public class AiObservatoryDbContext(DbContextOptions<AiObservatoryDbContext> opt
         {
             b.HasKey(state => state.Repo);
             b.Property(state => state.Repo).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<DeletedReview>(b =>
+        {
+            b.HasKey(r => r.RunId);
+            b.Property(r => r.RunId).HasMaxLength(200);
+        });
+        modelBuilder.Entity<ReviewInvocation>(b =>
+        {
+            b.HasKey(r => new { r.InvocationId, r.Revision });
+            b.Property(r => r.RunId).HasMaxLength(200);
+            b.Property(r => r.Vendor).HasMaxLength(200);
+            b.Property(r => r.EvidenceKey).HasMaxLength(64);
+            b.Property(r => r.Payload).HasMaxLength(32768);
+            b.HasIndex(r => r.EvidenceKey).IsUnique();
+            b.HasIndex(r => new { r.RunId, r.OccurredAt });
+            b.HasIndex(r => r.OccurredAt);
         });
 
         modelBuilder.Entity<AdversarialReviewRun>(b =>

@@ -301,6 +301,14 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     {
         await using var tx = await ctx.Database.BeginTransactionAsync(ct);
         await TakeFindingsLockAsync(ct);
+        var ids = await ctx
+            .AdversarialReviewRuns.Select(r => r.RunId)
+            .Union(ctx.ReviewInvocations.Select(r => r.RunId))
+            .Except(ctx.DeletedReviews.Select(r => r.RunId))
+            .ToListAsync(ct);
+        ctx.DeletedReviews.AddRange(ids.Select(id => new DeletedReview { RunId = id }));
+        await ctx.SaveChangesAsync(ct);
+        await ctx.ReviewInvocations.ExecuteDeleteAsync(ct);
         await ctx.AdversarialReviewFindings.ExecuteDeleteAsync(ct);
         var deleted = await ctx.AdversarialReviewRuns.ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
@@ -312,9 +320,18 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     {
         await using var tx = await ctx.Database.BeginTransactionAsync(ct);
         await TakeFindingsLockAsync(ct);
+        var removedCalls = await ctx.ReviewInvocations.Where(r => r.RunId == runId).ExecuteDeleteAsync(ct);
+        if (
+            (removedCalls > 0 || await ctx.AdversarialReviewRuns.AnyAsync(r => r.RunId == runId, ct))
+            && !await ctx.DeletedReviews.AnyAsync(r => r.RunId == runId, ct)
+        )
+        {
+            ctx.DeletedReviews.Add(new DeletedReview { RunId = runId });
+            await ctx.SaveChangesAsync(ct);
+        }
         await ctx.AdversarialReviewFindings.Where(f => f.RunId == runId).ExecuteDeleteAsync(ct);
         var deleted = await ctx.AdversarialReviewRuns.Where(r => r.RunId == runId).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
-        return deleted;
+        return deleted == 0 ? removedCalls : deleted;
     }
 }

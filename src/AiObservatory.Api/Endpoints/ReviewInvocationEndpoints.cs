@@ -1,0 +1,103 @@
+using AiObservatory.Data.Entities;
+using AiObservatory.Data.Repositories;
+using NodaTime;
+
+namespace AiObservatory.Api.Endpoints;
+
+internal static class ReviewInvocationEndpoints
+{
+    private const string Route = "/adversarial-review/invocations";
+
+    internal static void MapReviewInvocations(this IEndpointRouteBuilder app)
+    {
+        app.MapPost(Route, RecordAsync).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(32768));
+        app.MapGet(Route, ReportAsync);
+    }
+
+    private static async Task<IResult> RecordAsync(ReviewCall call, ReviewInvocationLedger ledger, CancellationToken ct)
+    {
+        if (!Valid(call))
+        {
+            return Results.BadRequest("Invalid review invocation identity, metadata or counters.");
+        }
+        var revision = await ledger.RecordAsync(call, ct);
+        return revision is null
+            ? Results.Conflict("Conflicting identity, deleted call or incompatible evidence.")
+            : Results.Ok(new { call.InvocationId, revision });
+    }
+
+    private static async Task<IResult> ReportAsync(
+        string? runId,
+        string? vendor,
+        DateOnly? from,
+        DateOnly? until,
+        ReviewInvocationLedger ledger,
+        CancellationToken ct
+    )
+    {
+        if (from == null || until == null || from >= until || until.Value.DayNumber - from.Value.DayNumber > 366)
+        {
+            return Results.BadRequest("Supply a UTC interval of 1–366 days, end exclusive.");
+        }
+        return Results.Ok(
+            await ledger.ReportAsync(
+                runId,
+                vendor?.ToLowerInvariant(),
+                LocalDate.FromDateOnly(from.Value).AtMidnight().InUtc().ToInstant(),
+                LocalDate.FromDateOnly(until.Value).AtMidnight().InUtc().ToInstant(),
+                ct
+            )
+        );
+    }
+
+    private static bool Label(string? value) =>
+        value is { Length: > 0 and <= 200 }
+        && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.' or ':' or '/' or '+');
+
+    private static bool Valid(ReviewCall c) =>
+        c.InvocationId != Guid.Empty
+        && c.OccurredAt != default
+        && c.OccurredAt.Offset == TimeSpan.Zero
+        && Label(c.Producer)
+        && (c.Status != "recovered" || c.EvidenceKey != null)
+        && Label(c.RunId)
+        && Label(c.Actor)
+        && Label(c.Vendor)
+        && char.IsAsciiLetter(c.Vendor[0])
+        && Label(c.Role)
+        && Label(c.Phase)
+        && (c.Chunk == null || Label(c.Chunk))
+        && (c.EvidenceKey == null || c.EvidenceKey.Length == 64 && c.EvidenceKey.All(char.IsAsciiHexDigitLower))
+        && c.Funding is "subscription" or "api" or "unknown"
+        && c.Status is "completed" or "failed" or "incomplete" or "recovered"
+        && c.Reason
+            is null
+                or "no-terminal"
+                or "invalid-sidecar"
+                or "missing-dimensions"
+                or "host-usage-unavailable"
+                or "terminal-disagreement"
+                or "partial-messages"
+        && Money(c.ClientUsd)
+        && Money(c.ProviderUsd)
+        && Money(c.BilledUsd)
+        && Money(c.HeuristicUsd)
+        && c.Models is { Length: <= 32 }
+        && c.Models.All(ValidLine)
+        && c.Models.Select(m => m.Model).Distinct(StringComparer.OrdinalIgnoreCase).Count() == c.Models.Length;
+
+    private static bool Money(decimal? value) => value is null or >= 0 and <= 1000000000m;
+
+    private static bool Count(long? value) => value is null or >= 0 and <= 1000000000000L;
+
+    private static bool ValidLine(ReviewModelUsage m) =>
+        m != null
+        && Label(m.Model)
+        && m.Context is null or "long" or "short"
+        && Count(m.Input)
+        && Count(m.Output)
+        && Count(m.Read)
+        && Count(m.Write)
+        && Count(m.HourlyWrites)
+        && (m.HourlyWrites == null || m.HourlyWrites <= m.Write);
+}

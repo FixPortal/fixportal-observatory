@@ -65,3 +65,70 @@ Unknown models or required dimensions resolve to `null` with a warning; there is
 
 > [!IMPORTANT]
 > `google-cloud-catalog` remains unavailable because exact Cloud SKU mappings are empty. This does not affect the separate bundled `gemini-developer-api-pricing` catalog used for explicitly identified Gemini API-key review sessions, or Google billed export.
+
+## Review invocations
+
+Deploy the additive `AddReviewInvocations` migration first, then the API and
+pricing refresher, then dashboard and producers. Check snapshot health before
+interpreting a subtotal. Older participant and finding producers still work.
+A producer targeting an older server should keep its outbox for retry.
+The public catalog is independent of any review roster or model registry.
+
+Send one authenticated POST per attempt to `/api/adversarial-review/invocations`.
+Use the same identity on transport retry. Give an actual new model invocation
+a fresh UUID, including failed calls and fallback attempts. Here is a synthetic
+call with a measured zero bill.
+
+```json
+{
+  "producer": "example",
+  "invocationId": "20000000-0000-4000-8000-000000000001",
+  "runId": "example-review",
+  "chunk": "part1",
+  "occurredAt": "2026-12-10T12:34:00Z",
+  "vendor": "example",
+  "actor": "seat1",
+  "role": "verifier",
+  "phase": "verification",
+  "status": "completed",
+  "funding": "subscription",
+  "billedUsd": 0,
+  "models": [
+    {"model":"example-served-id","input":100,"output":30,"read":40,"write":10,"write1h":3}
+  ]
+}
+```
+
+- Use UTC start time and opaque labels. Never send prompts, paths, secrets,
+  account identifiers, session IDs or review text. Send cumulative totals
+  once per served model. Input excludes read and write tokens. Hourly writes
+  are a subset of writes. Output includes billable reasoning once. Omit
+  unknown counts. OpenAI context requires a known `short` or `long` band.
+  Cumulative session input cannot establish a per-request band.
+- Funding is `subscription`, `api` or `unknown`. A plan login alone cannot
+  establish incremental payment. Billed, provider-reported, client-estimated
+  and heuristic amounts (`billedUsd`, `providerUsd`, `clientUsd`, `heuristicUsd`)
+  are independent nullable USD fields. Keep unmeasured host work as an empty
+  models array with reason `host-usage-unavailable`.
+- Status is `completed`, `failed`, `incomplete` or `recovered`. For recovery
+  supply the same opaque 64-character lowercase hex evidence key as the live
+  source (for example a digest of a source namespace and random session UUID).
+  Same key under another invocation, a deleted run or conflicting evidence
+  returns 409. Identical replay is a no-op. Compatible additions append a
+  revision. Conflicting measured counters require manual reconciliation.
+  Explicit run deletion removes revisions and retains a run ID tombstone
+  against invocation replay.
+- GET the same endpoint with `?from=2026-12-01&until=2027-01-01`, optionally
+  adding `vendor` and `runId`. Use 1–366 UTC days, end exclusive. The report
+  reads only the latest revision. Quotes are decimal standard global token
+  equivalents calculated at read time with dated public snapshot evidence.
+  Unknown prices or write durations stay null. A catalog first observed
+  on a later UTC day does not prove a historic price. A later import of
+  applicable evidence can price an earlier unknown.
+- `knownUsd` includes only priced lines. `subscriptionUsd` is its subset.
+  Both are null without priced lines. Inspect `partialCalls`, `unknownCalls`,
+  `subscriptionGaps`, `unknownFunding`, `missingParticipants` and model gaps.
+  Coverage is bounded by records received. One participant can represent
+  multiple seats or many calls. Never infer a complete run from that match.
+  The projection never writes general usage or spend. Do not add it to
+  general totals or use participant estimates to fill holes automatically.
