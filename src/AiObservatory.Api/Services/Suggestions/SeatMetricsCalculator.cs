@@ -74,6 +74,8 @@ public static class SeatMetricsCalculator
         public decimal DetailedKnownCostUsd;
         public int KnownCostUnique;
         public int KnownCostUniqueRetained;
+        public int V2Checked;
+        public int V2Eligible;
         public int UnknownCostRuns;
         public int CountsOnlyRuns;
         public SortedDictionary<string, WeekTally> Weeks { get; } = new(StringComparer.Ordinal);
@@ -215,6 +217,15 @@ public static class SeatMetricsCalculator
     )
     {
         AccumulateFinding(seat, finding, raisingVendors);
+        // A legacy acceptance did not guarantee an independent check.
+        if (row.ContractVersion == 2 && finding.Outcome != "dropped")
+        {
+            seat.V2Eligible++;
+            if (finding.Outcome != "retained-unverified")
+            {
+                seat.V2Checked++;
+            }
+        }
         // Pairs with DetailedKnownCostUsd: a unique catch from an unknown-cost run has no cost in the numerator.
         if (raisingVendors == 1 && !row.CostUnknown && row.CostUsd > 0)
         {
@@ -276,8 +287,6 @@ public static class SeatMetricsCalculator
         // Finding rows only: Accepted also carries counts-only runs' totals, which have no refuted
         // counterpart and would understate the rate for a seat with older runs.
         var settled = seat.Unique + seat.Corroborated + seat.Refuted;
-        var checkedCount = settled + seat.Indeterminate;
-        var eligible = checkedCount + seat.RetainedUnverified;
         return new SeatMetrics(
             seat.Model,
             Label(seat.Model),
@@ -293,7 +302,7 @@ public static class SeatMetricsCalculator
             seat.Indeterminate,
             seat.RetainedUnverified,
             seat.UniqueUnverified,
-            eligible == 0 ? null : (double)checkedCount / eligible,
+            seat.V2Eligible == 0 ? null : (double)seat.V2Checked / seat.V2Eligible,
             seat.KnownCostUniqueRetained == 0 ? null : seat.DetailedKnownCostUsd / seat.KnownCostUniqueRetained,
             settled == 0 ? null : (double)seat.Refuted / settled,
             seat.Raised == 0 ? null : (double)seat.Accepted / seat.Raised,

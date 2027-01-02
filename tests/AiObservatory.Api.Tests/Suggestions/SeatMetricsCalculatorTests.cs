@@ -21,7 +21,8 @@ public class SeatMetricsCalculatorTests
         int IssuesAccepted,
         string RunId,
         string RecordedAt,
-        bool FindingsCaptured
+        bool FindingsCaptured,
+        int? ContractVersion
     );
 
     private sealed record ParticipantJson(string Reviewer, string Model, string? Verdict = null);
@@ -63,7 +64,8 @@ public class SeatMetricsCalculatorTests
         int accepted,
         string runId,
         Instant recordedAt,
-        bool findingsCaptured = false
+        bool findingsCaptured = false,
+        int? contractVersion = null
     ) =>
         new()
         {
@@ -77,6 +79,7 @@ public class SeatMetricsCalculatorTests
             RunId = runId,
             RecordedAt = recordedAt,
             FindingsCaptured = findingsCaptured,
+            ContractVersion = contractVersion,
         };
 
     internal static AdversarialReviewFinding ToFinding(
@@ -145,7 +148,8 @@ public class SeatMetricsCalculatorTests
                     r.IssuesAccepted,
                     r.RunId,
                     InstantPattern.ExtendedIso.Parse(r.RecordedAt).Value,
-                    r.FindingsCaptured
+                    r.FindingsCaptured,
+                    r.ContractVersion
                 )
             )
             .ToList();
@@ -169,6 +173,7 @@ public class SeatMetricsCalculatorTests
         {
             if (suffix.Length == 0)
             {
+                a.VerificationCoverage.Should().BeNull();
                 AssertSame(a, e);
                 continue;
             }
@@ -185,6 +190,37 @@ public class SeatMetricsCalculatorTests
             AssertRate(a.AcceptanceRate, e.AcceptanceRate, e.Key);
             AssertRate(a.FalsePositiveRate, e.FalsePositiveRate, e.Key);
         }
+    }
+
+    [Fact]
+    public void Only_versioned_detail_measures_verification_coverage()
+    {
+        var at = Instant.FromUtc(2026, 10, 1, 12, 0);
+        var legacy = ToRun("a", "m", "reviewer", 1m, false, 1, 1, "old", at, findingsCaptured: true);
+        var current = ToRun(
+            "a",
+            "m",
+            "reviewer",
+            1m,
+            false,
+            1,
+            0,
+            "new",
+            at,
+            findingsCaptured: true,
+            contractVersion: 2
+        );
+        var seat = SeatMetricsCalculator
+            .Compute(
+                [legacy, current],
+                [
+                    ToFinding("old", "F1", "accepted", [("a", "m")]),
+                    ToFinding("new", "F1", "retained-unverified", [("a", "m")]),
+                ]
+            )
+            .Single();
+        seat.VerificationCoverage.Should().Be(0);
+        seat.TotalRetained.Should().Be(2);
     }
 
     private static void AssertSame(SeatMetrics a, SeatMetrics e)

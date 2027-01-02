@@ -133,29 +133,12 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             .BeTrue();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_different_model_losing_an_insert_race_can_only_correct_a_legacy_row(bool versioned)
+    private static (AdversarialReviewRun Winner, AdversarialReviewRun Loser) RaceParticipants(
+        string runId,
+        Instant recordedAt,
+        bool versioned
+    )
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        var ct = deadline.Token;
-        var options = new DbContextOptionsBuilder<AiObservatoryDbContext>()
-            .UseNpgsql(_connStr, o => o.UseNodaTime())
-            .Options;
-        await using var winnerContext = new AiObservatoryDbContext(options);
-        await using var loserContext = new AiObservatoryDbContext(options);
-        await winnerContext.Database.OpenConnectionAsync(ct);
-        await loserContext.Database.OpenConnectionAsync(ct);
-        var winnerPid = await winnerContext
-            .Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"")
-            .SingleAsync(ct);
-        var loserPid = await loserContext
-            .Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"")
-            .SingleAsync(ct);
-        var runId = $"race-{Guid.NewGuid():N}";
-        var recordedAt = Instant.FromUtc(2026, 6, 27, 12, 0);
         var winner = new AdversarialReviewRun
         {
             RunId = runId,
@@ -192,10 +175,39 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             ChunkCount = 7,
             RecordedAt = recordedAt + Duration.FromDays(1),
         };
+        return (winner, loser);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_different_model_losing_an_insert_race_can_only_correct_a_legacy_row(bool versioned)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        var options = new DbContextOptionsBuilder<AiObservatoryDbContext>()
+            .UseNpgsql(_connStr, o => o.UseNodaTime())
+            .Options;
+        await using var winnerContext = new AiObservatoryDbContext(options);
+        await using var loserContext = new AiObservatoryDbContext(options);
+        await winnerContext.Database.OpenConnectionAsync(ct);
+        await loserContext.Database.OpenConnectionAsync(ct);
+        var winnerPid = await winnerContext
+            .Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"")
+            .SingleAsync(ct);
+        var loserPid = await loserContext
+            .Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"")
+            .SingleAsync(ct);
+        var runId = $"race-{Guid.NewGuid():N}";
+        var recordedAt = Instant.FromUtc(2026, 6, 27, 12, 0);
+        var (winner, loser) = RaceParticipants(runId, recordedAt, versioned);
         if (versioned)
         {
             await _repo.RecordRunAsync(Run(runId, "seed", "reviewer", "seed-model"), ct);
-            (await _repo.ReplaceFindingsAsync(runId, [], contractVersion: 2, ct: ct)).Should().BeTrue();
+            (await _repo.ReplaceFindingsAsync(runId, [], contractVersion: 2, repository: winner.Repo, ct: ct))
+                .Should()
+                .BeTrue();
         }
         winner.Id.Should().NotBe(loser.Id);
         var loserRepository = new AdversarialReviewRepository(loserContext);
