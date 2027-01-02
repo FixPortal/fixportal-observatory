@@ -105,16 +105,21 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     // with the model and token counts it was measured for, and the per-finding
     // ratio is recomputed against the incoming accepted count.
 #pragma warning disable S3776 // One atomic UPDATE: the conditional SET expressions must stay together.
-    private Task<int> UpdateMetricsAsync(AdversarialReviewRun run, CancellationToken ct)
+    private async Task UpdateMetricsAsync(AdversarialReviewRun run, CancellationToken ct)
     {
         // Branch on the incoming run here so every CASE pairs a NULL with the typed column, never
         // with an untyped null parameter (Postgres would infer text and reject the assignment).
         if (run.ContractVersion == 2)
         {
-            return UpdateVersionedMetricsAsync(run, ct);
+            // Check identity in the UPDATE itself, including after losing an insert race.
+            if (await UpdateVersionedMetricsAsync(run, ct) == 0)
+            {
+                throw new ReviewContractConflictException();
+            }
+            return;
         }
         var perFinding = PerFindingExpression(run);
-        return ctx
+        await ctx
             .AdversarialReviewRuns.Where(r => r.RunId == run.RunId && r.Reviewer == run.Reviewer && r.Role == run.Role)
             .ExecuteUpdateAsync(
                 s =>
@@ -145,7 +150,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     private Task<int> UpdateVersionedMetricsAsync(AdversarialReviewRun run, CancellationToken ct)
     {
         var participant = ctx.AdversarialReviewRuns.Where(r =>
-            r.RunId == run.RunId && r.Reviewer == run.Reviewer && r.Role == run.Role
+            r.RunId == run.RunId && r.Reviewer == run.Reviewer && r.Role == run.Role && r.Model == run.Model
         );
         if (run.CostUnknown)
         {

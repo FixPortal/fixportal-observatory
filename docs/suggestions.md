@@ -6,14 +6,14 @@ A suggestion is advice to look at something, not an instruction. The Observatory
 
 ## The rules
 
-Seat rules judge a panel seat, meaning one reviewer model, over the seat window. They only count runs that have finding rows. History that holds counts only never satisfies a minimum.
+Seat rules judge a panel seat, meaning one reviewer model, over the seat window. They only count runs that have finding rows. History that holds counts only never satisfies a minimum. Retained catches include both accepted findings and findings retained without verification. Cost per unique retained catch uses only runs with known seat costs for both the cost and the catch count.
 
 | Rule | Fires when | Severity |
 | --- | --- | --- |
-| `seat.no-unique-catch` | The seat has at least `MinDetailedRuns` runs with finding rows and no accepted finding that only it raised. | attention |
+| `seat.no-unique-catch` | The seat has at least `MinDetailedRuns` runs with finding rows and no retained finding that only it raised. | attention |
 | `seat.high-false-positive` | At least `MinSettledFindings` of its findings were settled, and the share that were refuted is above `FalsePositiveThreshold`. | attention |
-| `seat.confirmation-only` | At least `MinCatchesForConfirmationOnly` accepted catches, every one also raised by another seat. | info |
-| `seat.cost-outlier` | The seat's cost per unique catch is more than `CostOutlierMultiple` times the median of its peers. It needs a cost per unique catch itself, at least `CostOutlierMinPeerRuns` runs and at least `CostOutlierMinPeers` peers that qualify the same way. | attention |
+| `seat.confirmation-only` | At least `MinCatchesForConfirmationOnly` retained catches, every one also raised by another seat. | info |
+| `seat.cost-outlier` | The seat's cost per unique retained catch is more than `CostOutlierMultiple` times the median of its peers. It needs a cost per unique retained catch itself, at least `CostOutlierMinPeerRuns` runs and at least `CostOutlierMinPeers` peers that qualify the same way. | attention |
 
 Plan rules judge one provider at a time, summing all its active subscriptions, over the trailing plan window.
 
@@ -52,8 +52,8 @@ Set these in the `Suggestions` configuration section, or as environment variable
 | `MinDetailedRuns` | `5` | Runs with finding rows a seat needs before `seat.no-unique-catch` judges it. |
 | `MinSettledFindings` | `10` | Settled findings a seat needs before `seat.high-false-positive` judges it. |
 | `FalsePositiveThreshold` | `0.5` | Refuted share above which a seat fires. Greater than 0, at most 1. |
-| `MinCatchesForConfirmationOnly` | `10` | Accepted catches a seat needs before `seat.confirmation-only` judges it. |
-| `CostOutlierMultiple` | `3` | Multiple of the peer median cost per unique catch that makes a seat an outlier. |
+| `MinCatchesForConfirmationOnly` | `10` | Retained catches a seat needs before `seat.confirmation-only` judges it. |
+| `CostOutlierMultiple` | `3` | Multiple of the peer median cost per unique retained catch that makes a seat an outlier. |
 | `CostOutlierMinPeerRuns` | `3` | Runs a seat needs to take part in the cost comparison, as subject or peer. |
 | `CostOutlierMinPeers` | `3` | Peers needed to form a median. |
 | `PlanWindowDays` | `30` | Days of usage the plan rules read, ending yesterday (UTC). |

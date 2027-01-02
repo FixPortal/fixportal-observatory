@@ -133,8 +133,10 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             .BeTrue();
     }
 
-    [Fact]
-    public async Task Losing_a_confirmed_insert_race_corrects_the_winner_and_keeps_the_context_usable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_different_model_losing_an_insert_race_can_only_correct_a_legacy_row(bool versioned)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
@@ -178,7 +180,7 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             Reviewer = winner.Reviewer,
             Role = winner.Role,
             Model = "corrected-model",
-            Repo = "corrected-repo",
+            Repo = versioned ? winner.Repo : "corrected-repo",
             Summary = "corrected-summary",
             InputTokens = 111,
             OutputTokens = 222,
@@ -190,6 +192,11 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             ChunkCount = 7,
             RecordedAt = recordedAt + Duration.FromDays(1),
         };
+        if (versioned)
+        {
+            await _repo.RecordRunAsync(Run(runId, "seed", "reviewer", "seed-model"), ct);
+            (await _repo.ReplaceFindingsAsync(runId, [], contractVersion: 2, ct: ct)).Should().BeTrue();
+        }
         winner.Id.Should().NotBe(loser.Id);
         var loserRepository = new AdversarialReviewRepository(loserContext);
         var transaction = await winnerContext.Database.BeginTransactionAsync(ct);
@@ -198,7 +205,9 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
         {
             var inserted = await new AdversarialReviewRepository(winnerContext).RecordRunAsync(winner, ct);
             inserted.Should().Be((winner.Id, false));
-            (await _repo.GetRunsAsync(runId, ct)).Should().BeEmpty("the winner is still uncommitted");
+            (await _repo.GetRunsAsync(runId, ct))
+                .Should()
+                .NotContain(r => r.Id == winner.Id, "the winner is still uncommitted");
             competing = loserRepository.RecordRunAsync(loser, ct);
             await WaitForInsertBlockedByAsync(winnerPid, loserPid, ct);
             await transaction.CommitAsync(ct);
@@ -207,6 +216,14 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             {
                 result = await competing;
             };
+            if (versioned)
+            {
+                await finish.Should().ThrowAsync<ReviewContractConflictException>();
+                var stored = (await _repo.GetRunsAsync(runId, ct)).Single(r => r.Id == winner.Id);
+                stored.Should().BeEquivalentTo(winner);
+                loserContext.ChangeTracker.Entries<AdversarialReviewRun>().Should().BeEmpty();
+                return;
+            }
             await finish.Should().NotThrowAsync("the unique-insert loser must recover after the winner commits");
             result.Existed.Should().BeTrue();
             result.Id.Should().Be(winner.Id);

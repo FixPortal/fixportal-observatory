@@ -90,6 +90,53 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         }
     }
 
+    [Theory]
+    [InlineData("different-model", 2, HttpStatusCode.Conflict)]
+    [InlineData("GLM-5.3", 0, HttpStatusCode.Conflict)]
+    [InlineData("glm-5.3", 2, HttpStatusCode.OK)]
+    public async Task Versioned_usage_corrections_require_the_original_model(
+        string model,
+        int cost,
+        HttpStatusCode expected
+    )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = Factory.CreateAdminClient();
+        var id = $"model-v2-{Guid.NewGuid():N}";
+        await SeedRunAsync(client, id);
+        (await client.PostAsJsonAsync(FindingsRoute, VersionedBody(id), ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        const string runs = "/api/adversarial-review/runs";
+        var route = $"{runs}?runId={id}";
+        var before = await client.GetFromJsonAsync<JsonElement>(route, ct);
+        var correction = new
+        {
+            RunId = id,
+            Reviewer = "zai",
+            Role = "reviewer",
+            Model = model,
+            InputTokens = 16,
+            OutputTokens = 8,
+            CostUsd = cost,
+            ReviewDurationMs = 100,
+            IssuesRaised = 0,
+            IssuesAccepted = 0,
+        };
+        (await client.PostAsJsonAsync(runs, correction, ct)).StatusCode.Should().Be(expected);
+        var after = await client.GetFromJsonAsync<JsonElement>(route, ct);
+        if (expected == HttpStatusCode.Conflict)
+        {
+            JsonElement.DeepEquals(before, after).Should().BeTrue();
+            return;
+        }
+        var row = after[0];
+        row.GetProperty("costUsd").GetDecimal().Should().Be(2m);
+        row.GetProperty("inputTokens").GetInt64().Should().Be(16);
+        row.GetProperty("outputTokens").GetInt64().Should().Be(8);
+        row.GetProperty("reviewDurationMs").GetInt64().Should().Be(100);
+        row.GetProperty("issuesAccepted").GetInt32().Should().Be(1);
+        row.GetProperty("costPerAcceptedFinding").GetDecimal().Should().Be(2m);
+    }
+
     [Fact]
     public async Task A_judge_sharing_the_vendor_gets_no_credit_and_stale_detail_cannot_revive_a_deleted_run()
     {
