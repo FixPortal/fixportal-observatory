@@ -534,7 +534,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         }
         if (
             usage.Provider == Provider.Anthropic
-            && m.Context == null
+            && m.Context is not ("prompt_le_100000" or "prompt_gt_100000")
             && await prices.RequiresDatedClaudeContextAsync(usage, snapshots, ct)
         )
         {

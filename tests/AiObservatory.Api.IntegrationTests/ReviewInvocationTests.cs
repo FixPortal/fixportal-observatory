@@ -233,6 +233,24 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             .GetString()
             .Should()
             .Be("unknown-context-band");
+        var generic = banded with
+        {
+            InvocationId = Guid.NewGuid(),
+            RunId = run + "-generic",
+            Models = [banded.Models[0] with { Context = "short" }],
+        };
+        (await client.PostAsJsonAsync(Route, generic, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var unqualified = await client.GetFromJsonAsync<JsonElement>(
+            $"{Route}?runId={generic.RunId}&from=2026-12-01&until=2027-01-01",
+            ct
+        );
+        unqualified
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("gap")
+            .GetString()
+            .Should()
+            .Be("unknown-context-band");
         var qualified = banded with { Models = [banded.Models[0] with { Context = "prompt_le_100000" }] };
         (await client.PostAsJsonAsync(Route, qualified, ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))

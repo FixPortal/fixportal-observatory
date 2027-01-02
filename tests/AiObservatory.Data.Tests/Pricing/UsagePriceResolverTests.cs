@@ -1199,6 +1199,8 @@ public sealed class UsagePriceResolverTests : IAsyncLifetime
         (await resolver.ResolveWithEvidenceAsync(usage, cache, ct)).Should().NotBeNull();
         (await resolver.ResolveWithEvidenceAsync(usage, cache, ct, observedByCallDate: true)).Should().BeNull();
 
+        // A flat catalog alone cannot prove the missing input is a prompt band.
+        (await resolver.RequiresDatedClaudeContextAsync(usage, cache, ct)).Should().BeFalse();
         var ledger = new ReviewInvocationLedger(_db, new FakeClock(ClaudeContextFixture.Now), resolver);
         var call = new ReviewCall(
             Guid.NewGuid(),
