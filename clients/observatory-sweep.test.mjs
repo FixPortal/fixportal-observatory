@@ -4431,3 +4431,38 @@ test('review outbox warns locally about alternate host names without sharing ano
   assert.ok(!warnings[0].includes(name))
   assert.equal(await readFile(join(dir,name),'utf8'),'private fixture')
 })
+
+test('one destination owns its claims across machine locks and stops on transport failure', async t => {
+  const root = await makeTemp('reviews-')
+  t.after(() => removeTemp(root))
+  const url = 'https://observatory.example'
+  const dir = join(root,createHash('sha256').update(url).digest('hex'))
+  await mkdir(dir)
+  const ids = [randomUUID(), randomUUID()].sort().reverse()
+  for (const id of ids) {
+    await writeFile(join(dir,id+'.json'),JSON.stringify({
+      invocationId:id,planId:id,planSize:1,producer:'review-driver',runId:'r',vendor:'google',
+      service:'gemini-developer-api',actor:'a',role:'reviewer',phase:'p1',funding:'unknown',
+      occurredAt:'2026-12-01T00:00:00Z',models:[],status:'completed',
+    }))
+  }
+  const first = ids[0]
+  const claim = join(dir,first+'.sending')
+  const old = {...JSON.parse(await readFile(join(dir,first+'.json'),'utf8')),status:'incomplete'}
+  await writeFile(claim,JSON.stringify(old))
+  const drain = post => sweep.drainReviewOutbox(root,url,'test',async () => true,post)
+  let calls = 0
+  let competing = 0
+  let refused = false
+  const result = await drain(async () => {
+    calls++
+    try { await drain(async () => { competing++ }) } catch (error) { refused = /Another sweep/.test(error.message) }
+    throw new Error('connection unavailable')
+  })
+  assert.equal(refused,true)
+  assert.equal(competing,0)
+  assert.equal(calls,1)
+  assert.deepEqual(result,{acknowledged:0,held:3})
+  assert.deepEqual(JSON.parse(await readFile(claim,'utf8')),old)
+  assert.equal(JSON.parse(await readFile(join(dir,first+'.json'),'utf8')).status,'completed')
+})

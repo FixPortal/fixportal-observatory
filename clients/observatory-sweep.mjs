@@ -1923,7 +1923,7 @@ export async function scanRecords(cfg, state, enabled, discover = listJsonl) {
 
 // Only the typed journal may enter the automated lane. Historical imports
 // require an explicit send. Preserve the original wire decimals after validation.
-const reviewLabels = ['producer', 'runId', 'actor', 'vendor', 'role', 'phase', 'chunk', 'funding', 'status', 'reason']
+const reviewLabels = ['service', 'producer', 'runId', 'actor', 'vendor', 'role', 'phase', 'chunk', 'funding', 'status', 'reason']
 const reviewMoney = ['clientUsd', 'providerUsd', 'billedUsd', 'heuristicUsd']
 const reviewCounters = ['input', 'output', 'read', 'write', 'write1h']
 const reviewKeys = new Set([...reviewLabels, ...reviewMoney, 'expectedRoles', 'expectedRunRoles', 'invocationId', 'planId', 'planSize', 'models', 'occurredAt', 'evidenceKey'])
@@ -1936,6 +1936,7 @@ function validReviewRecord(call, id) {
   return call?.producer === 'review-driver' && call.invocationId === id &&
     Object.keys(call).every(key => reviewKeys.has(key)) &&
     ['planned','incomplete','completed','failed','skipped'].includes(call.status) &&
+    (call.service == null || (call.service === 'gemini-developer-api' && call.vendor?.toLowerCase() === 'google')) &&
     reviewLabels.every(k => call[k] == null || reviewLabel(call[k])) &&
     [call.expectedRoles, call.expectedRunRoles].every(roles =>
       roles == null || (Array.isArray(roles) && roles.length <= 32 && roles.every(reviewLabel))) &&
@@ -1969,7 +1970,8 @@ async function warnOtherReviewQueues(root, active) {
   }
 }
 
-// The existing per-destination sweep lock serializes consumers. The producer
+// The machine sweep lock protects snapshots, but different machine labels
+// can share an outbox. Serialize claims by the destination directory. The producer
 // publishes by atomic replace. Claim before reading so a terminal result
 // written during an HTTP request cannot be removed by that request's ACK.
 export async function drainReviewOutbox(root, destination, apiKey, stillHeld, post = observatoryFetch) {
@@ -1977,24 +1979,34 @@ export async function drainReviewOutbox(root, destination, apiKey, stillHeld, po
   const active = createHash('sha256').update(url).digest('hex')
   const dir = join(root, active)
   await warnOtherReviewQueues(root, active)
+  try { await stat(dir) }
+  catch (error) { if (error.code === 'ENOENT') return { acknowledged: 0, held: 0 }; throw error }
+  const queueLock = await acquireSweepLock(join(root, active+'.lock'))
+  try {
+    if (!queueLock.locked) throw new Error('Review queue lock unavailable')
+    return await drainPartition(dir, url, apiKey, async () => await stillHeld() && await queueLock.stillHeld(), post)
+  } finally { await queueLock.release() }
+}
+
+async function drainPartition(dir, url, apiKey, stillHeld, post) {
   const result = { acknowledged: 0, held: 0 }
-  let entries
-  try { entries = await readdir(dir, { withFileTypes: true }) }
-  catch (error) { if (error.code === 'ENOENT') return result; throw error }
+  const entries = await readdir(dir, { withFileTypes: true })
   const files = entries.filter(e => e.isFile() && /\.(sending[12]?|json)$/.test(e.name))
     .map(e => e.name).sort().reverse()
-  const blocked = new Set()
+  const attempted = new Set()
   for (const name of files) {
     const id = name.split('.')[0]
     if (!reviewUuid.test(id) || name.split('.').length !== 2) continue
     if (!await stillHeld()) break
     const claim = name.endsWith('.json') ? id+'.sending' : name
     const path = join(dir, claim)
-    if (blocked.has(id)) continue
+    // One claim per invocation per sweep. An older .sending* sorts ahead
+    // of .json. Leave every later version untouched even on a rejected receipt.
+    if (attempted.has(id)) continue
+    attempted.add(id)
     // Keep permanent rejections for inspection without starving newer versions.
     // Only rename the claimed file, never the producer's newer .json.
     const reject = async () => {
-      blocked.add(id)
       if (!await stillHeld()) return
       const suffix = claim.endsWith('2') ? randomUUID()+'.held' : claim.endsWith('1') ? 'sending2' : 'sending1'
       await rename(path, join(dir, id+'.'+suffix))
@@ -2010,7 +2022,6 @@ export async function drainReviewOutbox(root, destination, apiKey, stillHeld, po
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
       }, stillHeld)
       if (!response.ok) {
-        blocked.add(id)
         if ([400,409,413,422].includes(response.status)) await reject()
         if ([401,403,404,429].includes(response.status) || response.status >= 500) break
         continue
@@ -2021,7 +2032,9 @@ export async function drainReviewOutbox(root, destination, apiKey, stillHeld, po
       await unlink(path)
       result.acknowledged++
     } catch {
-      blocked.add(id)
+      // A timeout or invalid receipt leaves delivery uncertain. Stop here so
+      // a large backlog cannot delay all other telemetry for hours.
+      break
     }
   }
   // Include untouched files after a credential error or lock loss, plus quarantine.

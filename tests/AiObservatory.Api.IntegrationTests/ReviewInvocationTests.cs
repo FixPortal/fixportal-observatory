@@ -154,6 +154,21 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         await CheckContextAndPartialLinesAsync(client, call, ct);
         // A backdated replacement seen after the call cannot evict the then-known quote.
         await InstallCatalogAsync(scope, FirstCatalog + Duration.FromDays(10), 1.50m, "updated", ct);
+        // Today reactivating the first catalog cannot change a call made after
+        // the second observation. The snapshot store keeps the original dates.
+        var newer = call with
+        {
+            RunId = run + "-newer",
+            InvocationId = Guid.NewGuid(),
+            OccurredAt = call.OccurredAt.AddDays(11),
+        };
+        (await client.PostAsJsonAsync(Route, newer, ct)).IsSuccessStatusCode.Should().BeTrue();
+        await InstallCatalogAsync(scope, FirstCatalog, 1.25m, "fixture", ct);
+        var afterReactivation = await client.GetFromJsonAsync<JsonElement>(
+            $"{Route}?runId={newer.RunId}&from=2026-12-01&until=2027-01-01",
+            ct
+        );
+        afterReactivation.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000254m);
         var retained = await client.GetFromJsonAsync<JsonElement>(query, ct);
         retained.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
         retained
@@ -227,6 +242,80 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             .Be(JsonValueKind.Null);
     }
 
+    [Fact]
+    public async Task Only_explicit_developer_service_gets_a_google_developer_quote()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.Factory.CreateAdminClient();
+        using var scope = fixture.Factory.Services.CreateScope();
+        var catalog = new GeminiDeveloperPriceCatalog(
+            "USD",
+            "https://ai.google.dev/gemini-api/docs/pricing",
+            FirstCatalog,
+            [
+                new(
+                    "synthetic-gemini",
+                    ["synthetic-gemini"],
+                    FirstCatalog.InUtc().Date,
+                    false,
+                    "standard",
+                    "short",
+                    2m,
+                    0.2m,
+                    12m
+                ),
+            ]
+        );
+        var json = PricingCatalogJson.Serialize(catalog);
+        await scope
+            .ServiceProvider.GetRequiredService<PricingSnapshotStore>()
+            .ActivateAsync(
+                new PricingSnapshotCandidate(
+                    Provider.Google,
+                    PricingSourceIds.GeminiDeveloperApi,
+                    FirstCatalog,
+                    catalog.SourceUrl,
+                    PricingSnapshotCandidate.ComputeContentHash("gemini", json),
+                    "gemini",
+                    json
+                ),
+                ct
+            );
+        var run = $"service-{Guid.NewGuid():N}";
+        var call = new ReviewCall(
+            Guid.NewGuid(),
+            run,
+            FirstCatalog.ToDateTimeOffset(),
+            "google",
+            "a",
+            "p1",
+            "reviewer",
+            "unknown",
+            "completed",
+            [new("synthetic-gemini", 10, 2, 5, 0, 0, "short")]
+        );
+        var query = $"{Route}?runId={run}&from=2026-11-30&until=2026-12-01";
+        (await client.PostAsJsonAsync(Route, call, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.GetFromJsonAsync<JsonElement>(query, ct))
+            .GetProperty("knownUsd")
+            .ValueKind.Should()
+            .Be(JsonValueKind.Null);
+        var explicitCall = call with { Service = "gemini-developer-api" };
+        (await client.PostAsJsonAsync(Route, explicitCall, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var result = await client.GetFromJsonAsync<JsonElement>(query, ct);
+        result.GetProperty("knownUsd").GetDecimal().Should().Be(0.000045m);
+        result
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("sourceId")
+            .GetString()
+            .Should()
+            .Be(PricingSourceIds.GeminiDeveloperApi);
+        (await client.PostAsJsonAsync(Route, explicitCall with { Vendor = "anthropic" }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.BadRequest);
+    }
+
     private static readonly Instant FirstCatalog = Instant.FromUtc(2026, 11, 30, 0, 0);
 
     private static async Task InstallCatalogAsync(
@@ -259,7 +348,7 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             {
                 Context = band,
             };
-        string Catalog(Instant fetched, decimal writePrice) =>
+        string Catalog(Instant fetched) =>
             PricingCatalogJson.Serialize(
                 new AnthropicPriceCatalog(
                     "USD",
@@ -287,7 +376,7 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
                     ]
                 )
             );
-        var json = Catalog(observed, writePrice);
+        var json = Catalog(observed);
         await scope
             .ServiceProvider.GetRequiredService<PricingSnapshotStore>()
             .ActivateAsync(
@@ -475,6 +564,8 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         };
         var sends = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.PostAsJsonAsync(Route, first, ct)));
         sends.Should().OnlyContain(x => x.IsSuccessStatusCode);
+        var delayed = first with { Models = [], EvidenceKey = null, Reason = "no-terminal" };
+        (await client.PostAsJsonAsync(Route, delayed, ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.PostAsJsonAsync(Route, first with { Models = [line with { Output = 1 }] }, ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.Conflict);

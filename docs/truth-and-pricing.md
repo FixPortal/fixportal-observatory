@@ -105,6 +105,12 @@ call with a measured zero bill.
   are a subset of writes. Output includes billable reasoning once. Omit
   unknown counts. OpenAI context requires a known `short` or `long` band.
   Cumulative session input cannot establish a per-request band.
+  For Google calls using Gemini Developer API list rates, explicitly send
+  `service: "gemini-developer-api"` on the invocation and `context: "short"`
+  or `"long"` per homogeneous model line. Include reasoning in output once
+  and report zero writes only when measured. Missing context or nonzero
+  cache writes leave this comparison unknown. Google Cloud billing uses a
+  different catalog and requires SKU evidence.
 - Funding is `subscription`, `api` or `unknown`. A plan login alone cannot
   establish incremental payment. Billed, provider-reported, client-estimated
   and heuristic amounts (`billedUsd`, `providerUsd`, `clientUsd`, `heuristicUsd`)
@@ -211,7 +217,9 @@ contract directly. Keep credentials outside the files.
 
 Deploy the API first, then update the local client and producer. Dry runs
 leave files untouched. The client claims a file by renaming it to `.sending`
-under the sweep lock. Acknowledgement checks the ID and revision. A new
+under a destination lock independent of machine labels. Each sweep processes
+one version per invocation. A transport outage stops the drain and preserves
+remaining work. Acknowledgement checks the ID and revision. A new
 update during the POST remains in a separate file. Failed claims stay local
 for retry. Inspect held records, restore connectivity or credentials and
 resolve permanent conflicts before replay. Never edit evidence to bypass

@@ -207,7 +207,13 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
         var usageDate = usage.OccurredAt.InUtc().Date;
         if (observedByCallDate)
         {
-            snapshots = snapshots.Where(s => s.RetrievedAt.InUtc().Date <= usageDate).ToList();
+            // Reactivating a previously observed catalog changes today's active
+            // flag, but cannot change the order of historical observations.
+            snapshots = snapshots
+                .Where(s => s.RetrievedAt.InUtc().Date <= usageDate)
+                .OrderByDescending(s => s.RetrievedAt)
+                .ThenBy(s => s.Id)
+                .ToList();
         }
         return CoveringSnapshots(snapshots, usageDate);
     }
