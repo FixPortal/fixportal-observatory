@@ -141,7 +141,7 @@ public class AdversarialReviewService(IAdversarialReviewRepository repo, IClock 
             ChunkCount = req.ChunkCount,
             RunId = req.RunId.Trim(),
             Role = req.Role,
-            Repo = req.Repo?.Trim(),
+            Repo = string.IsNullOrWhiteSpace(req.Repo) ? null : req.Repo.Trim(),
             Summary = NormalizeSummary(req.Summary),
             RecordedAt = clock.GetCurrentInstant(),
         };

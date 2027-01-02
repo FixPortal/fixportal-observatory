@@ -133,6 +133,32 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             .BeTrue();
     }
 
+    [Fact]
+    public async Task A_late_unnamed_participant_keeps_the_versioned_repository_outside_the_date_window()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var id = $"window-{Guid.NewGuid():N}";
+        var at = Instant.FromUtc(2026, 10, 1, 0, 0);
+        await _repo.RecordRunAsync(
+            new AdversarialReviewRun
+            {
+                RunId = id,
+                Reviewer = "a",
+                Model = "initial",
+                Repo = "",
+                RecordedAt = at,
+            },
+            ct
+        );
+        (await _repo.ReplaceFindingsAsync(id, [], contractVersion: 2, repository: "example-app", ct: ct))
+            .Should()
+            .BeTrue();
+        var later = at + Duration.FromDays(1);
+        await _repo.RecordRunAsync(Run(id, "b", "reviewer", "late", recordedAt: later), ct);
+        var row = (await _repo.GetRunsAsync(id, ct, since: later)).Should().ContainSingle().Which;
+        row.Repo.Should().Be("example-app");
+    }
+
     private static (AdversarialReviewRun Winner, AdversarialReviewRun Loser) RaceParticipants(
         string runId,
         Instant recordedAt,
