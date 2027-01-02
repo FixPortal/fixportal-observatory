@@ -422,16 +422,12 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         int priced = 0;
         foreach (var m in c.Models)
         {
-            var quote = await QuoteAsync(c, m, snapshots, ct);
+            var (quote, postdated) = await QuoteAsync(c, m, snapshots, ct);
             // A later first observation is not evidence of the price on the call date.
             var catalog =
                 quote == null
                     ? null
                     : snapshots.Values.SelectMany(group => group).FirstOrDefault(x => x.Id == quote.SnapshotId);
-            if (catalog != null && catalog.RetrievedAt.InUtc().Date > row.OccurredAt.InUtc().Date)
-            {
-                quote = null;
-            }
             if (quote != null)
             {
                 subtotal = (subtotal ?? 0) + quote.Quote.CostUsd;
@@ -455,7 +451,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                     quote?.PricingRuleVersion,
                     quote?.PricingDate,
                     quote?.RateKey,
-                    gap = quote == null ? Gap(c, m, catalog) : null,
+                    gap = quote == null ? Gap(c, m, postdated) : null,
                 }
             );
         }
@@ -503,9 +499,9 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             : null;
     }
 
-    private static string Gap(ReviewCall c, ReviewModelUsage m, PricingSnapshot? catalog)
+    private static string Gap(ReviewCall c, ReviewModelUsage m, bool postdated)
     {
-        if (catalog != null)
+        if (postdated)
         {
             return "catalog-postdates-call";
         }
@@ -523,7 +519,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         return m.Write > 0 && m.HourlyWrites == null ? "unknown-write-duration" : "no-applicable-rate";
     }
 
-    private async Task<ResolvedPriceApplication?> QuoteAsync(
+    private async Task<(ResolvedPriceApplication? Quote, bool Postdated)> QuoteAsync(
         ReviewCall c,
         ReviewModelUsage m,
         Dictionary<string, List<PricingSnapshot>> snapshots,
@@ -542,7 +538,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             || m.Write > 0 && m.HourlyWrites == null
         )
         {
-            return null;
+            return (null, false);
         }
 
         // The comparison is a standard global token quote. No inference of actual billing,
@@ -587,7 +583,9 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             ),
         };
         var eligible = await prices.ResolveWithEvidenceAsync(usage, snapshots, ct, observedByCallDate: true);
-        // Preserve the postdated diagnostic. DescribeAsync rejects any such quote.
-        return eligible ?? await prices.ResolveWithEvidenceAsync(usage, snapshots, ct);
+        // A later catalog can authorize a rate from an older snapshot. Even
+        // that older quote must stay diagnostic-only if dated admission failed.
+        var postdated = eligible == null && await prices.ResolveWithEvidenceAsync(usage, snapshots, ct) != null;
+        return (eligible, postdated);
     }
 }

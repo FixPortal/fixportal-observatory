@@ -2,11 +2,13 @@ using System.Text.Json;
 using AiObservatory.Data.Entities;
 using AiObservatory.Data.Pricing;
 using AiObservatory.Data.Pricing.Catalogs;
+using AiObservatory.Data.Repositories;
 using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
+using NodaTime.Testing;
 using Npgsql;
 
 namespace AiObservatory.Data.Tests.Pricing;
@@ -1196,6 +1198,33 @@ public sealed class UsagePriceResolverTests : IAsyncLifetime
         var cache = new Dictionary<string, List<PricingSnapshot>>();
         (await resolver.ResolveWithEvidenceAsync(usage, cache, ct)).Should().NotBeNull();
         (await resolver.ResolveWithEvidenceAsync(usage, cache, ct, observedByCallDate: true)).Should().BeNull();
+
+        var ledger = new ReviewInvocationLedger(_db, new FakeClock(ClaudeContextFixture.Now), resolver);
+        var call = new ReviewCall(
+            Guid.NewGuid(),
+            "history",
+            usage.OccurredAt.ToDateTimeOffset(),
+            "anthropic",
+            "seat",
+            "p1",
+            "reviewer",
+            "subscription",
+            "completed",
+            [new ReviewModelUsage("claude-haiku-5-5", 1_000_000, 0, 0, 0, 0, ClaudeContextFixture.Upper)]
+        );
+        await ledger.RecordAsync(call, ct);
+        var report = JsonSerializer.SerializeToElement(
+            await ledger.ReportAsync(call.RunId, null, usage.OccurredAt, ClaudeContextFixture.Now, ct),
+            JsonOptions
+        );
+        report.GetProperty("knownUsd").ValueKind.Should().Be(JsonValueKind.Null);
+        report
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("gap")
+            .GetString()
+            .Should()
+            .Be("catalog-postdates-call");
     }
 
     private async Task<(PricingSnapshot Retained, PricingSnapshot Current)> InstallClaudeHistory(

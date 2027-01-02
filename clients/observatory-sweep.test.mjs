@@ -4400,7 +4400,9 @@ test('review outbox quarantines repeated rejects without starving a later result
     runId: 'r', vendor: 'example', actor: 'a', role: 'reviewer', phase: 'p1', funding: 'unknown',
     occurredAt: '2026-12-01T00:00:00Z', models: [], status: 'incomplete' }
   await writeFile(file,JSON.stringify(initial))
-  const reject = async () => new Response(null,{ status:409 })
+  const reject = async () => new Response(new ReadableStream({
+    cancel() { throw new Error('closed mid-body') },
+  }), { status: 409 })
   assert.equal((await drain(reject)).held,1)
   await writeFile(file,JSON.stringify({...initial,status:'completed',models:[{model:'a',context:'prompt_le_100000'}]}))
   assert.equal((await drain(reject)).held,2)
