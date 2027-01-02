@@ -7,6 +7,7 @@ import { ReviewCosts } from './ReviewCosts'
 vi.mock('../api/client', () => ({
   getReviewCosts: vi.fn(),
   getSourceStatuses: vi.fn().mockResolvedValue([
+    { sourceId: 'healthy', status: 'fresh', consecutiveFailureCount: 0 },
     { sourceId: 'demo', status: 'failing', consecutiveFailureCount: 3 },
     { sourceId: 'review-delivery@host', status: 'unavailable', heldFiles: 2 },
   ]),
@@ -34,6 +35,7 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
     knownUsd: null,
     unknownCalls: 1,
     partialCalls: 0,
+    verificationGaps: [{ runId: 'r', chunkId: 'C1', recorded: 1, findings: 6 }],
     roleGaps: [{ runId: 'r', chunk: 'C1', role: 'judge' }],
     activity: {
       declared: 3,
@@ -100,8 +102,10 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
     'Unknown · 1 recorded · 1 partial or unpriced',
   )
   expect(screen.getByText('Incomplete accounting')).toBeVisible()
+  expect(screen.getByText(/completed verifier call/)).toHaveTextContent('for 6 accepted or refuted')
   expect(screen.getByText(/Missing applicable pricing/)).toHaveTextContent('example / future')
   expect(await screen.findByText(/Check pricing refresh/)).toHaveTextContent('demo · failing')
+  expect(screen.getByText(/Known API equivalent/)).toHaveTextContent('Pricing refresh uncertain')
   expect(screen.getByText(/Check pricing refresh/)).toHaveTextContent('consecutive failures 3')
   expect(screen.getByText(/review-delivery@host/)).toHaveTextContent('2 pending or quarantined')
   fireEvent.click(screen.getByText(/expected roles without/))
@@ -136,4 +140,69 @@ test('distinguishes absent evidence from a free month', async () => {
   await waitFor(() => {
     expect(getReviewCosts).toHaveBeenCalledTimes(previous + 1)
   })
+})
+
+test('a later healthy refresh does not hide the age of the selected rate', async () => {
+  vi.mocked(getReviewCosts).mockResolvedValue({
+    knownUsd: 1,
+    subscriptionUsd: 1,
+    subscriptionCalls: 1,
+    subscriptionGaps: 0,
+    partialCalls: 0,
+    unknownCalls: 0,
+    unknownFunding: 0,
+    activity: {
+      declared: 1,
+      pending: 0,
+      absent: 0,
+      skipped: 0,
+      inProgress: 0,
+      measured: 1,
+      unplanned: 0,
+      excluded: [],
+      problemGroups: [],
+      roleExpectations: true,
+    },
+    calls: [
+      {
+        invocationId: '1',
+        runId: 'r',
+        actor: 'a',
+        chunk: null,
+        phase: 'verification',
+        role: 'verifier',
+        vendor: 'example',
+        status: 'completed',
+        funding: 'subscription',
+        reason: null,
+        occurredAt: '2026-12-03T12:00:00Z',
+        billedUsd: null,
+        providerUsd: null,
+        clientUsd: null,
+        heuristicUsd: null,
+        models: [
+          {
+            model: 'known',
+            input: 100,
+            output: 1,
+            read: 0,
+            write: 0,
+            write1h: 0,
+            apiUsd: 1,
+            gap: null,
+            sourceId: 'healthy',
+            rateKey: 'rate',
+            pricingDate: '2026-12-03',
+            snapshotId: 's',
+            catalogObservedAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    ],
+  })
+  calculate()
+  expect(await screen.findByText(/1 call uses prices observed/)).toBeVisible()
+  fireEvent.click(screen.getByText('Contributing calls'))
+  fireEvent.click(screen.getByText(/known · \$1.00/))
+  expect(screen.getByText(/Catalog observed/)).toHaveTextContent('2026-12-01T00:00:00Z')
 })

@@ -146,24 +146,24 @@ public class AdversarialReviewService(IAdversarialReviewRepository repo, IClock 
             RecordedAt = clock.GetCurrentInstant(),
         };
 
-        Guid id;
-        bool existed;
+        return await SaveParticipantAsync(run, ct);
+    }
+#pragma warning restore S3776
+
+    private async Task<IResult> SaveParticipantAsync(AdversarialReviewRun run, CancellationToken ct)
+    {
         try
         {
-            (id, existed) = await repo.RecordRunAsync(run, ct);
+            var (id, existed) = await repo.RecordRunAsync(run, ct);
+            return existed
+                ? Results.Ok(new { Id = id, Updated = true })
+                : Results.Created($"/api/adversarial-review/runs/{id}", new { Id = id });
         }
         catch (DeletedReviewException)
         {
             return Results.Conflict("This review was permanently deleted.");
         }
-
-        // An existing participant row is corrected in place (last-write-wins), not
-        // rejected — report it as updated rather than a no-op duplicate.
-        return existed
-            ? Results.Ok(new { Id = id, Updated = true })
-            : Results.Created($"/api/adversarial-review/runs/{id}", new { Id = id });
     }
-#pragma warning restore S3776
 }
 
 public record AdversarialReviewRunRequest(

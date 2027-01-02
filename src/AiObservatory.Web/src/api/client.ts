@@ -349,6 +349,7 @@ export interface ReviewCostReport {
   subscriptionCalls: number
   subscriptionGaps: number
   unknownFunding: number
+  verificationGaps?: { runId: string; chunkId: string; recorded: number; findings: number }[]
   roleGaps?: { runId: string; chunk: string | null; role: string }[]
   chunkGaps?: { runId: string; reviewer: string; observed: number; chunkCount: number }[]
   participantRows?: number
@@ -382,6 +383,7 @@ export interface ReviewCostReport {
       apiUsd: number | null
       gap: string | null
       sourceId?: string | null
+      catalogObservedAt?: string | null
       pricingRuleVersion?: string | null
       snapshotHash?: string | null
       snapshotId: string | null

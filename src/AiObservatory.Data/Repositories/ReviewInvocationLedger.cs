@@ -44,8 +44,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                 return prior.Revision;
             }
             var previous = Read(prior);
-            // A delayed reservation or start can arrive after its result. Acknowledge
-            // only an empty predecessor whose forward transition would be valid.
+            // Acknowledge late predecessors only when the forward transition is valid.
             if (IsDelayedPredecessor(call, previous))
             {
                 return prior.Revision;
@@ -90,7 +89,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         checkpoint is { Status: "incomplete", Reason: "partial-messages", EvidenceKey: not null }
         && checkpoint.EvidenceKey == result.EvidenceKey
         && result.Status is "completed" or "failed"
-        && result.Reason == null
+        && result.Reason is null or "terminal-disagreement"
         && result.Models.Length > 0
         && result.Models.All(m =>
             m.Input.HasValue
@@ -109,8 +108,8 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         && old.RunId == next.RunId
         && old.PlanId == next.PlanId
         && old.PlanSize == next.PlanSize
-        && (old.ExpectedRoles ?? []).SequenceEqual(next.ExpectedRoles ?? [])
-        && (old.ExpectedRunRoles ?? []).SequenceEqual(next.ExpectedRunRoles ?? [])
+        && SameRoles(old.ExpectedRoles, next.ExpectedRoles)
+        && SameRoles(old.ExpectedRunRoles, next.ExpectedRunRoles)
         && (
             old.OccurredAt == next.OccurredAt
             || old.Status == "planned" && next.Status != "planned" && next.OccurredAt >= old.OccurredAt
@@ -132,6 +131,8 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         && (old.ClientUsd == null || old.ClientUsd == next.ClientUsd)
         && PreservesCounters(old, next)
         && (old.HeuristicUsd == null || old.HeuristicUsd == next.HeuristicUsd);
+
+    private static bool SameRoles(string[]? before, string[]? after) => before.AsSpan().SequenceEqual(after);
 
     private static bool PreservesCounters(ReviewCall old, ReviewCall next)
     {
@@ -249,7 +250,8 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         return new
         {
             roleGaps = MissingRoles(coverage),
-            activity = Activity(all.Select(x => x.Call).ToList()),
+            verificationGaps = await VerificationGapsAsync(coverage, runIds, ct),
+            activity = Activity(all.Select(x => x.Call).ToList(), HasDeclarations(coverage, runIds)),
             participantRows = legacy.Count,
             missingParticipants,
             chunkGaps,
@@ -264,16 +266,70 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         };
     }
 
+    // Use outcome evidence as a cross-check, never to create or price synthetic calls.
+    // A batched verifier may cover more than one finding. A retry may cover none.
+    private async Task<object> VerificationGapsAsync(List<ReviewCall> coverage, string[] runs, CancellationToken ct)
+    {
+        var verified = await db
+            .AdversarialReviewFindings.AsNoTracking()
+            .Where(f => runs.Contains(f.RunId) && (f.Outcome == "accepted" || f.Outcome == "refuted"))
+            .GroupBy(f => new { f.RunId, f.ChunkId })
+            .Select(g => new
+            {
+                g.Key.RunId,
+                g.Key.ChunkId,
+                Findings = g.Count(),
+            })
+            .ToListAsync(ct);
+        var calls = coverage
+            .Where(c => c.Role == "verifier" && c.Status is "completed" or "recovered")
+            .GroupBy(c => (c.RunId, Chunk: c.Chunk ?? "single"))
+            .ToDictionary(g => g.Key, g => g.Count());
+        return verified
+            .Select(g => new
+            {
+                g.RunId,
+                g.ChunkId,
+                g.Findings,
+                Recorded = calls.GetValueOrDefault((g.RunId, g.ChunkId)),
+            })
+            .Where(g => g.Recorded < g.Findings)
+            .ToList();
+    }
+
+    private static bool HasDeclarations(List<ReviewCall> coverage, string[] runs)
+    {
+        var declared = coverage
+            .Where(c => c.ExpectedRoles?.Length > 0 || c.ExpectedRunRoles?.Length > 0)
+            .Select(c => c.RunId)
+            .ToHashSet(StringComparer.Ordinal);
+        return runs.Length > 0 && runs.All(declared.Contains);
+    }
+
+    private static IEnumerable<(string RunId, string? Chunk, string Role)> Expectations(ReviewCall call)
+    {
+        if (call.ExpectedRoles != null)
+        {
+            foreach (var role in call.ExpectedRoles)
+            {
+                yield return (call.RunId, call.Chunk, role);
+            }
+        }
+        if (call.ExpectedRunRoles != null)
+        {
+            foreach (var role in call.ExpectedRunRoles)
+            {
+                yield return (call.RunId, null, role);
+            }
+        }
+    }
+
     private static object MissingRoles(List<ReviewCall> calls)
     {
         // A role expectation is a lower bound, never a synthetic billable call.
         var observed = calls.Where(c => c.Status != "planned").Select(c => (c.RunId, c.Chunk, c.Role)).ToHashSet();
         return calls
-            .SelectMany(c =>
-                (c.ExpectedRoles ?? [])
-                    .Select(role => (c.RunId, c.Chunk, Role: role))
-                    .Concat((c.ExpectedRunRoles ?? []).Select(role => (c.RunId, Chunk: (string?)null, Role: role)))
-            )
+            .SelectMany(Expectations)
             .Distinct()
             .Where(slot => !observed.Contains(slot))
             .Select(slot => new
@@ -287,7 +343,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
 
     // Scope is the selected window. An absent slot may have fallen outside it.
     // Never infer run-wide completeness from all *received* records being priced.
-    private static object Activity(List<ReviewCall> records)
+    private static object Activity(List<ReviewCall> records, bool roleExpectations)
     {
         var groups = records
             .Where(c => c.PlanId.HasValue)
@@ -321,7 +377,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             });
         return new
         {
-            roleExpectations = records.Any(c => c.ExpectedRoles?.Length > 0 || c.ExpectedRunRoles?.Length > 0),
+            roleExpectations,
             declared = groups.Sum(g => (long)g.Expected),
             absent = groups.Sum(g => Math.Max(0L, (long)g.Expected - g.Received)),
             pending = records.Count(c => c.Status == "planned"),
