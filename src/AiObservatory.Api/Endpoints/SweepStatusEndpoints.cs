@@ -78,6 +78,17 @@ public static partial class SweepStatusEndpoints
             ct
         );
 
+        if (req.ReviewHeld is int count)
+        {
+            await states.RecordSweepReportAsync(
+                "review-delivery@" + req.Machine,
+                ExpectedRefreshInterval,
+                attemptedAt,
+                count > 0 ? $"{count} review evidence files pending or quarantined" : null,
+                count,
+                ct
+            );
+        }
         return Results.NoContent();
     }
 
@@ -95,6 +106,10 @@ public static partial class SweepStatusEndpoints
         if (req.Unplaced.Count > MaxEntries)
         {
             return $"unplaced must have at most {MaxEntries} entries";
+        }
+        if (req.ReviewHeld is < 0)
+        {
+            return "reviewHeld must not be negative";
         }
         if (req.HeldFiles is < 0)
         {
@@ -158,11 +173,13 @@ public static partial class SweepStatusEndpoints
 
 /// <param name="HeldFiles">Optional, the machine-wide total of files the sweep held back; omitted by older clients.</param>
 /// <param name="AttemptedAt">Optional, the sweep's own UTC start, identical across its retries; omitted by older clients.</param>
+/// <param name="ReviewHeld">Pending and quarantined review evidence files for this destination.</param>
 public sealed record SweepStatusRequest(
     string Machine,
     IReadOnlyList<SweepUnplaced> Unplaced,
     int? HeldFiles = null,
-    Instant? AttemptedAt = null
+    Instant? AttemptedAt = null,
+    int? ReviewHeld = null
 );
 
 public sealed record SweepUnplaced(string Tool, string Model, int Count);
