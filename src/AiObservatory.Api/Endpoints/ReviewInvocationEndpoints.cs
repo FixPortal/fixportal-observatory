@@ -16,7 +16,7 @@ internal static class ReviewInvocationEndpoints
 
     private static async Task<IResult> RecordAsync(ReviewCall call, ReviewInvocationLedger ledger, CancellationToken ct)
     {
-        if (!Valid(call))
+        if (!Valid(call) || !ReviewInvocationLedger.FitsPayload(call))
         {
             return Results.BadRequest("Invalid review invocation identity, metadata or counters.");
         }
@@ -64,6 +64,10 @@ internal static class ReviewInvocationEndpoints
         && Label(c.Actor)
         && Label(c.Vendor)
         && char.IsAsciiLetter(c.Vendor[0])
+        && (
+            c.Service == null
+            || c.Service == "gemini-developer-api" && c.Vendor.Equals("google", StringComparison.OrdinalIgnoreCase)
+        )
         && Label(c.Role)
         && Label(c.Phase)
         && (c.Chunk == null || Label(c.Chunk))

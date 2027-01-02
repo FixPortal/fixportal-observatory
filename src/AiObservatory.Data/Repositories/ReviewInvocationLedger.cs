@@ -10,6 +10,9 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    // The stored representation includes defaults omitted on the wire.
+    public static bool FitsPayload(ReviewCall call) => JsonSerializer.Serialize(call, Json).Length <= 32768;
+
     public async Task<int?> RecordAsync(ReviewCall call, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -79,7 +82,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
     private static bool IsDelayedStart(ReviewCall call, ReviewCall previous) =>
         call.Status is "planned" or "incomplete"
         && call.Models.Length == 0
-        && call.Status != previous.Status
+        && (call.Status != previous.Status || previous.Models.Length > 0)
         && CanUpgrade(call, previous);
 
     // A terminal vector is authoritative over a provisional message sum for the
@@ -114,6 +117,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             old.OccurredAt == next.OccurredAt
             || old.Status == "planned" && next.Status != "planned" && next.OccurredAt >= old.OccurredAt
         )
+        && (old.Service == null || old.Service == next.Service)
         && old.Role == next.Role
         && old.Actor == next.Actor
         && old.Phase == next.Phase
@@ -412,9 +416,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         CancellationToken ct
     )
     {
-        var sourceId = Enum.TryParse<Provider>(c.Vendor, true, out var provider)
-            ? PricingSnapshotStore.GetSourceId(provider)
-            : null;
+        var sourceId = ReviewPriceSource(c);
         var lines = new List<object>();
         decimal? subtotal = null;
         int priced = 0;
@@ -462,6 +464,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             c.InvocationId,
             c.PlanId,
             c.Producer,
+            c.Service,
             c.RunId,
             c.Actor,
             c.Chunk,
@@ -487,6 +490,17 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             subtotal,
             subtotal != null && (priced < c.Models.Length || c.Status is "failed" or "incomplete" || c.Reason != null)
         );
+    }
+
+    private static string? ReviewPriceSource(ReviewCall call)
+    {
+        if (call.Service == "gemini-developer-api")
+        {
+            return PricingSourceIds.GeminiDeveloperApi;
+        }
+        return Enum.TryParse<Provider>(call.Vendor, true, out var provider)
+            ? PricingSnapshotStore.GetSourceId(provider)
+            : null;
     }
 
     private static string Gap(ReviewCall c, ReviewModelUsage m, PricingSnapshot? catalog)
@@ -517,6 +531,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             !Enum.TryParse<Provider>(c.Vendor, true, out var vendor)
             || !Enum.IsDefined(vendor)
             || vendor == Provider.OpenAI && m.Context == null
+            || c.Service == "gemini-developer-api" && (m.Context == null || m.Write != 0)
             || m.Input == null
             || m.Output == null
             || m.Read == null
@@ -544,6 +559,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             RawPayload = JsonSerializer.Serialize(
                 new
                 {
+                    service = c.Service == "gemini-developer-api" ? "Gemini Developer API" : null,
                     processing = "standard",
                     tier = "standard",
                     high_speed = false,
