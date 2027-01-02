@@ -25,8 +25,11 @@ public sealed class ClaudePricingSourceTests
             ReadFixture("claude-rates-2027-01.md"),
             Instant.FromUtc(2027, 1, 1, 0, 0)
         );
-        catalog.Resolve("claude-fable-5-2", new LocalDate(2027, 1, 1))!.CacheRead.Should().Be(0.2m);
-        catalog.Resolve("claude-opus-5-6", new LocalDate(2027, 1, 1))!.Input.Should().Be(4m);
+        var date = new LocalDate(2027, 1, 1);
+        catalog.Resolve("claude-fable-5-2", date)!.CacheRead.Should().Be(0.2m);
+        catalog.Resolve("claude-opus-5-6", date)!.Input.Should().Be(4m);
+        catalog.Resolve("claude-opus-5-6", date)!.CacheRead.Should().Be(0.2m);
+        catalog.Resolve("claude-sonnet-5", date)!.CacheRead.Should().Be(0.2m);
     }
 
     [Fact]

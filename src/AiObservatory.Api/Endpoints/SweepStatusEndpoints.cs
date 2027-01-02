@@ -78,7 +78,7 @@ public static partial class SweepStatusEndpoints
             ct
         );
 
-        if (req.ReviewHeld is int count)
+        if (req.ReviewHeld is { } count)
         {
             await states.RecordSweepReportAsync(
                 "review-delivery@" + req.Machine,

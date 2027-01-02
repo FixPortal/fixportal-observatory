@@ -72,6 +72,41 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
         Complete usage counters for {a.measured} of {data.calls.length} recorded calls. Plans cover
         declared activities only. A role match cannot verify the number of calls.
       </p>
+      <ReviewGaps data={data} />
+      {statuses.isError && <p role="alert">Pricing and review delivery status unavailable.</p>}
+      {delivery.map((s) => (
+        <p role="alert" key={s.sourceId}>
+          {s.sourceId} · {s.status} · {s.heldFiles ?? 'Unknown'} pending or quarantined files across
+          all dates and runs.
+        </p>
+      ))}
+      {!!degraded.length && (
+        <p role="alert">
+          Check pricing refresh.{' '}
+          {degraded
+            .map(
+              (s) =>
+                s.sourceId +
+                ' · ' +
+                s.status +
+                ' · consecutive failures ' +
+                String(s.consecutiveFailureCount),
+            )
+            .join(', ')}
+          . Retained rates may still apply.
+        </p>
+      )}
+      {!!missingRates.size && (
+        <p role="alert">Missing applicable pricing for {[...missingRates].join(', ')}.</p>
+      )}
+      <PlanGaps activity={a} />
+    </>
+  )
+}
+
+function ReviewGaps({ data }: { readonly data: ReviewCostReport }) {
+  return (
+    <>
       {data.verificationGaps?.map((g) => (
         <p role="alert" key={JSON.stringify(g)}>
           {g.runId} · {g.chunkId} · {g.recorded} completed verifier{' '}
@@ -99,51 +134,33 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
           </ul>
         </details>
       )}
-      {statuses.isError && <p role="alert">Pricing and review delivery status unavailable.</p>}
-      {delivery.map((s) => (
-        <p role="alert" key={s.sourceId}>
-          {s.sourceId} · {s.status} · {s.heldFiles ?? 'Unknown'} pending or quarantined files across
-          all dates and runs.
-        </p>
-      ))}
-      {!!degraded.length && (
-        <p role="alert">
-          Check pricing refresh.{' '}
-          {degraded
-            .map(
-              (s) =>
-                s.sourceId +
-                ' · ' +
-                s.status +
-                ' · consecutive failures ' +
-                String(s.consecutiveFailureCount),
-            )
-            .join(', ')}
-          . Retained rates may still apply.
-        </p>
-      )}
-      {!!missingRates.size && (
-        <p role="alert">Missing applicable pricing for {[...missingRates].join(', ')}.</p>
-      )}
-      {(!!a.excluded.length || !!a.problemGroups.length) && (
-        <details>
-          <summary>Activity gaps and skips</summary>
-          <ul>
-            {a.problemGroups.map((g) => (
-              <li key={JSON.stringify(g.key)}>
-                {g.key.runId} {g.key.chunk} · {g.key.vendor} · {g.received} of {g.expected} in
-                window {g.conflict && ' · inconsistent plan'}
-              </li>
-            ))}
-            {a.excluded.map((c) => (
-              <li key={c.invocationId}>
-                {c.runId} {c.chunk} · {c.actor} · {c.role} / {c.phase} · {c.status}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
     </>
+  )
+}
+
+function PlanGaps({
+  activity: a,
+}: {
+  readonly activity: NonNullable<ReviewCostReport['activity']>
+}) {
+  if (!a.excluded.length && !a.problemGroups.length) return null
+  return (
+    <details>
+      <summary>Activity gaps and skips</summary>
+      <ul>
+        {a.problemGroups.map((g) => (
+          <li key={JSON.stringify(g.key)}>
+            {g.key.runId} {g.key.chunk} · {g.key.vendor} · {g.received} of {g.expected} in window{' '}
+            {g.conflict && ' · inconsistent plan'}
+          </li>
+        ))}
+        {a.excluded.map((c) => (
+          <li key={c.invocationId}>
+            {c.runId} {c.chunk} · {c.actor} · {c.role} / {c.phase} · {c.status}
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 

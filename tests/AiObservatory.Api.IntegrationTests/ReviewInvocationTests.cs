@@ -330,6 +330,24 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             .GetString()
             .Should()
             .Be(PricingSourceIds.GeminiDeveloperApi);
+        var missingBand = explicitCall with
+        {
+            RunId = run + "-unknown",
+            InvocationId = Guid.NewGuid(),
+            Models = [explicitCall.Models[0] with { Context = null }],
+        };
+        (await client.PostAsJsonAsync(Route, missingBand, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var unpriced = await client.GetFromJsonAsync<JsonElement>(
+            $"{Route}?runId={missingBand.RunId}&from=2026-11-30&until=2026-12-01",
+            ct
+        );
+        unpriced
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("gap")
+            .GetString()
+            .Should()
+            .Be("unknown-context-band");
         (await client.PostAsJsonAsync(Route, explicitCall with { Vendor = "anthropic" }, ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.BadRequest);
@@ -486,9 +504,8 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         report.GetProperty("chunkGaps")[0].GetProperty("observed").GetInt32().Should().Be(1);
         report.GetProperty("missingParticipants").GetArrayLength().Should().Be(0);
         report.GetProperty("roleGaps").GetArrayLength().Should().Be(4);
-        foreach (var role in new[] { "judge", "auditor", "verifier", "synthesizer" })
-        {
-            var host = skip with
+        var hostCalls = new[] { "judge", "auditor", "verifier", "synthesizer" }.Select(role =>
+            skip with
             {
                 InvocationId = Guid.NewGuid(),
                 PlanId = Guid.NewGuid(),
@@ -499,7 +516,10 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
                 ExpectedRoles = null,
                 ExpectedRunRoles = null,
                 Status = role == "judge" ? "completed" : "skipped",
-            };
+            }
+        );
+        foreach (var host in hostCalls)
+        {
             (await client.PostAsJsonAsync(Route, host, ct)).IsSuccessStatusCode.Should().BeTrue();
         }
         var selected = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=anthropic", ct);

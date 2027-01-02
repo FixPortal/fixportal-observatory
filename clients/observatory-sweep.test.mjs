@@ -4358,7 +4358,10 @@ test('review outbox claims before delivery and keeps later results through resta
   await writeFile(file, JSON.stringify(initial))
   const drain = post => sweep.drainReviewOutbox(root, url+'/', 'test', held, post)
   const receipt = (invocationId = id) => Response.json({ invocationId, revision: 1 })
-  assert.equal((await drain(async () => new Response(null,{status:401}))).held, 1)
+  let cancelled = false
+  const denied = new Response(new ReadableStream({ cancel() { cancelled = true } }), { status: 401 })
+  assert.equal((await drain(async () => denied)).held, 1)
+  assert.equal(cancelled, true)
   assert.deepEqual(await readdir(dir), [id+'.sending'])
   assert.equal((await drain(async () => receipt(randomUUID()))).held, 1)
   const delivered = []

@@ -213,20 +213,26 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
             return await GetSnapshotsAsync(sourceId, snapshotsBySourceId, cancellationToken);
         }
 
-        var snapshots = await GetSnapshotsAsync(sourceId, snapshotsBySourceId, cancellationToken);
         var usageDate = usage.OccurredAt.InUtc().Date;
-        if (observedByCallDate)
-        {
-            // Rank by the latest recorded observation through the call date.
-            // A later reactivation cannot rewrite an intervening price.
-            snapshots = snapshots
-                .Where(s => s.RetrievedAt.InUtc().Date <= usageDate)
-                .OrderByDescending(s => s.LastObservation(usageDate))
-                .ThenBy(s => s.Id)
-                .ToList();
-        }
+        var snapshots = observedByCallDate
+            ? await ObservedSnapshotsAsync(sourceId, usageDate, snapshotsBySourceId, cancellationToken)
+            : await GetSnapshotsAsync(sourceId, snapshotsBySourceId, cancellationToken);
         return CoveringSnapshots(snapshots, usageDate);
     }
+
+    // Use the same observation boundary for admission and quote selection.
+    // A later reactivation cannot rewrite an intervening price.
+    internal async Task<List<PricingSnapshot>> ObservedSnapshotsAsync(
+        string sourceId,
+        LocalDate usageDate,
+        Dictionary<string, List<PricingSnapshot>>? snapshotsBySourceId,
+        CancellationToken cancellationToken
+    ) =>
+        (await GetSnapshotsAsync(sourceId, snapshotsBySourceId, cancellationToken))
+            .Where(s => s.RetrievedAt.InUtc().Date <= usageDate)
+            .OrderByDescending(s => s.LastObservation(usageDate))
+            .ThenBy(s => s.Id)
+            .ToList();
 
     // Strict date coverage first: the first-listed snapshot (active, then newest retrieval)
     // with a window genuinely spanning the usage date wins. Only when NO snapshot strictly

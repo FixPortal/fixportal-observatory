@@ -140,6 +140,13 @@ test('distinguishes absent evidence from a free month', async () => {
   await waitFor(() => {
     expect(getReviewCosts).toHaveBeenCalledTimes(previous + 1)
   })
+  fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'other' } })
+  expect(screen.queryByText(/No recorded invocations/)).not.toBeInTheDocument()
+  expect(getReviewCosts).toHaveBeenCalledTimes(previous + 1)
+  fireEvent.click(screen.getByRole('button', { name: 'Calculate' }))
+  await waitFor(() => {
+    expect(getReviewCosts).toHaveBeenLastCalledWith(expect.objectContaining({ vendor: 'other' }))
+  })
 })
 
 test('a later healthy refresh does not hide the age of the selected rate', async () => {
