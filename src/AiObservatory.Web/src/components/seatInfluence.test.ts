@@ -248,12 +248,33 @@ test.each(['', '-v2'])('matches the shared seat-metrics contract fixture%s', (su
         }) => {
           expect([retainedUnverified, uniqueUnverified]).toEqual([0, 0])
           expect(costPerUniqueRetained).toBe(legacy.costPerUnique)
-          expect([1, null]).toContain(verificationCoverage)
+          expect(verificationCoverage).toBeNull()
           return legacy
         },
       ),
     ).toEqual(expected)
   }
+})
+
+test('verification coverage excludes legacy acceptances without losing retained catches', () => {
+  const [item] = computeSeatMetrics(
+    [run({}), run({ runId: 'R2', contractVersion: 2 })],
+    [finding({}), finding({ runId: 'R2', outcome: 'retained-unverified' })],
+    'retainedUnverified',
+  )
+  expect(item).toMatchObject({ verificationCoverage: 0, unique: 1, uniqueUnverified: 1 })
+})
+
+test('the exemption trend distinguishes counts-only weeks from detailed weeks without exemptions', () => {
+  const [item] = computeSeatMetrics(
+    [
+      run({ findingsCaptured: false }),
+      run({ runId: 'R2', recordedAt: '2026-10-26T12:00:00Z', contractVersion: 2 }),
+    ],
+    [],
+    'retainedUnverified',
+  )
+  expect(item?.byWeek.map((week) => week.influence)).toEqual([null, 0])
 })
 
 test('a clean run posted with an empty finding set is detailed, not counts-only', () => {

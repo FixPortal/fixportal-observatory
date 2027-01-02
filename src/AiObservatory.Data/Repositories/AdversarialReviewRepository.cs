@@ -40,9 +40,21 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
             .Where(r => r.RunId == run.RunId && r.ContractVersion == 2);
         if (await versioned.AnyAsync(ct))
         {
-            if (run.Repo != null && await versioned.AnyAsync(r => r.Repo != null && r.Repo != run.Repo, ct))
+            if (run.Repo != null)
             {
-                throw new ReviewContractConflictException();
+                // When detail arrived without a repository, concurrent first claimants
+                // compete on the existing rows. Postgres rechecks IS NULL after waiting
+                // for the winner. Read again before accepting a late participant.
+                if (!await versioned.AnyAsync(r => r.Repo != null, ct))
+                {
+                    await versioned
+                        .Where(r => r.Repo == null)
+                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.Repo, run.Repo), ct);
+                }
+                if (await versioned.AnyAsync(r => r.Repo != null && r.Repo != run.Repo, ct))
+                {
+                    throw new ReviewContractConflictException();
+                }
             }
             // A new participant arriving after finalisation has no attributed findings.
             // Replacement requires every named raiser to have a reviewer row already.
@@ -355,7 +367,8 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
             {
                 throw new ReviewContractConflictException();
             }
-            await DeriveCountsAsync(rows, findings, ct);
+            var boundRepo = repository ?? rows.Select(r => r.Repo).FirstOrDefault(name => name != null);
+            await DeriveCountsAsync(rows, findings, boundRepo, ct);
         }
         else
         {
@@ -371,6 +384,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     private async Task DeriveCountsAsync(
         List<AdversarialReviewRun> rows,
         IReadOnlyList<AdversarialReviewFinding> findings,
+        string? boundRepo,
         CancellationToken ct
     )
     {
@@ -395,6 +409,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
                     s =>
                         s.SetProperty(r => r.FindingsCaptured, true)
                             .SetProperty(r => r.ContractVersion, 2)
+                            .SetProperty(r => r.Repo, boundRepo)
                             .SetProperty(r => r.IssuesRaised, attributed.Count)
                             .SetProperty(r => r.IssuesAccepted, accepted)
                             .SetProperty(r => r.CostPerAcceptedFinding, ratio),

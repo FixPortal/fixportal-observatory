@@ -74,6 +74,8 @@ interface SeatAggregates extends FindingAggregates {
   // with no cost adds nothing to the numerator's divisor.
   knownCostUnique: number
   knownCostUniqueRetained: number
+  v2Checked: number
+  v2Eligible: number
   unknownCostRuns: number
   countsOnlyRuns: number
   byWeek: Map<string, WeekAggregates>
@@ -130,6 +132,8 @@ function emptySeat(model: string): SeatAggregates {
     detailedKnownCostUsd: 0,
     knownCostUnique: 0,
     knownCostUniqueRetained: 0,
+    v2Checked: 0,
+    v2Eligible: 0,
     unknownCostRuns: 0,
     knownCostRuns: 0,
     countsOnlyRuns: 0,
@@ -158,6 +162,7 @@ function influenceFor(
   if (pivot === 'accepted') return (week?.accepted ?? seat.accepted) / (week?.runs ?? seat.runs)
   const value = (week ?? seat)[pivot]
   const detailedRuns = week?.detailedRuns ?? seat.runs - seat.countsOnlyRuns
+  if (pivot === 'retainedUnverified' && detailedRuns === 0) return null
   return detailedRuns === 0 ? 0 : value / detailedRuns
 }
 
@@ -258,6 +263,11 @@ function accumulateFindingForSeat(
   target: FindingTarget,
 ): void {
   accumulateFinding(seat, finding)
+  // Only v2 distinguishes a checked acceptance from a verification exemption.
+  if (target.row.contractVersion === 2 && finding.outcome !== 'dropped') {
+    seat.v2Eligible += 1
+    if (finding.outcome !== 'retained-unverified') seat.v2Checked += 1
+  }
   if (raisingVendors(finding) === 1 && !target.row.costUnknown && target.row.costUsd > 0) {
     if (finding.outcome === 'accepted') seat.knownCostUnique += 1
     if (finding.outcome === 'accepted' || finding.outcome === 'retained-unverified')
@@ -314,8 +324,6 @@ export function computeSeatMetrics(
       // Finding rows only: `accepted` also carries counts-only runs' accepted totals, which have
       // no refuted counterpart and would understate the rate for a seat with older runs.
       const settled = seat.unique + seat.corroborated + seat.refuted
-      const checked = settled + seat.indeterminate
-      const eligible = checked + seat.retainedUnverified
       return {
         key: seat.key,
         label: seat.label,
@@ -331,7 +339,7 @@ export function computeSeatMetrics(
         indeterminate: seat.indeterminate,
         retainedUnverified: seat.retainedUnverified,
         uniqueUnverified: seat.uniqueUnverified,
-        verificationCoverage: eligible === 0 ? null : checked / eligible,
+        verificationCoverage: seat.v2Eligible === 0 ? null : seat.v2Checked / seat.v2Eligible,
         costPerUniqueRetained:
           seat.knownCostUniqueRetained === 0
             ? null

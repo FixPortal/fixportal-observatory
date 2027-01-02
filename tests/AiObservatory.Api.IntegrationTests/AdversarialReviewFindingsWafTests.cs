@@ -91,6 +91,52 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
     }
 
     [Theory]
+    [InlineData("example-app")]
+    [InlineData(null)]
+    public async Task Versioned_detail_keeps_the_first_named_repository_across_competing_late_posts(string? repo)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = Factory.CreateAdminClient();
+        var id = $"repo-v2-{Guid.NewGuid():N}";
+        await SeedRunAsync(client, id, repo: null);
+        var body = VersionedBody(id);
+        body["repo"] = repo;
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        const string runs = "/api/adversarial-review/runs";
+        Task<HttpResponseMessage> Claim(string reviewer, string name) =>
+            client.PostAsJsonAsync(
+                runs,
+                new
+                {
+                    RunId = id,
+                    Reviewer = reviewer,
+                    Role = "reviewer",
+                    Model = "test-model",
+                    Repo = name,
+                    InputTokens = 1,
+                    OutputTokens = 1,
+                    CostUsd = 1m,
+                    ReviewDurationMs = 1,
+                    IssuesRaised = 0,
+                    IssuesAccepted = 0,
+                },
+                ct
+            );
+
+        var responses = await Task.WhenAll(Claim("vendor-a", "example-app"), Claim("vendor-b", "other-app"));
+        responses.Select(r => r.StatusCode).Should().BeEquivalentTo([HttpStatusCode.Created, HttpStatusCode.Conflict]);
+        var bound = responses[0].IsSuccessStatusCode ? "example-app" : "other-app";
+        if (repo != null)
+        {
+            bound.Should().Be(repo);
+        }
+        var detail = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
+        detail[0].GetProperty("repo").GetString().Should().Be(bound);
+        body["repo"] = bound;
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
     [InlineData("different-model", 2, HttpStatusCode.Conflict)]
     [InlineData("GLM-5.3", 0, HttpStatusCode.Conflict)]
     [InlineData("glm-5.3", 2, HttpStatusCode.OK)]
@@ -251,7 +297,7 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         throw new DirectoryNotFoundException("panel-findings contract fixtures not found above the test binaries");
     }
 
-    private static JsonObject ValidBody(string runId, string repo = "example-app")
+    private static JsonObject ValidBody(string runId, string? repo = "example-app")
     {
         var body = JsonNode.Parse(File.ReadAllText(Path.Combine(FixtureDir(), "post-valid.json")))!.AsObject();
         body["runId"] = runId;
@@ -273,7 +319,7 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
     private async Task SeedRunAsync(
         HttpClient client,
         string runId,
-        string repo = "example-app",
+        string? repo = "example-app",
         string reviewer = "zai"
     )
     {

@@ -416,8 +416,8 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
         </div>
         <p className="panel-note">
           Each reviewer row is one appearance. Retained catches include accepted and explicitly
-          exempt findings. Verification coverage counts checked findings among detailed, non-dropped
-          findings. Legacy acceptance can include unverified findings.
+          exempt findings. Verification coverage counts checks among non-dropped v2 findings only.
+          Legacy acceptance can include unverified findings.
         </p>
         <div className="seat-toolbar">
           <div className="chart-toggle" role="group" aria-label="Seat influence pivot">
