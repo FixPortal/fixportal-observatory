@@ -191,6 +191,11 @@ and no amount. A call with no price leaves a gap even if its bill was zero.
 The report includes catalog identity, content hash, rule version, pricing
 date and rate key for each resolved line. An active catalog first observed
 after the call date is excluded before selecting among retained catalogs.
+When a source returns to earlier content, a fresh retrieval records the
+return date on the original snapshot. The latest observation through the
+call's UTC date wins. Replaying a bundle with its original timestamp adds
+no observation. Returns before this metadata was collected cannot be
+reconstructed from the current active flag.
 After a refresh outage, check source health and repeat the calculation.
 The panel flags priced calls that use a catalog observed on an earlier UTC
 date. This remains visible after recovery but does not prove an outage.

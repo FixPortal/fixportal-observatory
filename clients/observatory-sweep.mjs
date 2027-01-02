@@ -1936,7 +1936,7 @@ function validReviewRecord(call, id) {
   return call?.producer === 'review-driver' && call.invocationId === id &&
     Object.keys(call).every(key => reviewKeys.has(key)) &&
     ['planned','incomplete','completed','failed','skipped'].includes(call.status) &&
-    (call.service == null || (call.service === 'gemini-developer-api' && call.vendor?.toLowerCase() === 'google')) &&
+    (call.service == null || (call.service === 'gemini-developer-api' && typeof call.vendor === 'string' && call.vendor.toLowerCase() === 'google')) &&
     reviewLabels.every(k => call[k] == null || reviewLabel(call[k])) &&
     [call.expectedRoles, call.expectedRunRoles].every(roles =>
       roles == null || (Array.isArray(roles) && roles.length <= 32 && roles.every(reviewLabel))) &&

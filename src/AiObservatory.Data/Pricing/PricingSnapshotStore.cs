@@ -85,10 +85,20 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
                 // coexist with a stale tracked copy. RetrievedAt is not re-stamped: validation
                 // pins the candidate's retrieval timestamp to the embedded catalog's, which is
                 // the value this row already carries.
+                // The source lock serializes transitions. A bundled replay
+                // with its original timestamp supplies no new observation.
+                var observations = hashMatch.ReobservedAt;
+                if (candidate.RetrievedAt > hashMatch.LastObservation(LocalDate.MaxIsoValue))
+                {
+                    observations = [.. observations ?? [], candidate.RetrievedAt.ToDateTimeOffset()];
+                }
                 await db
                     .PricingSnapshots.Where(snapshot => snapshot.Id == hashMatch.Id)
                     .ExecuteUpdateAsync(
-                        setters => setters.SetProperty(snapshot => snapshot.IsActive, true),
+                        setters =>
+                            setters
+                                .SetProperty(snapshot => snapshot.IsActive, true)
+                                .SetProperty(snapshot => snapshot.ReobservedAt, observations),
                         cancellationToken
                     );
 
@@ -207,11 +217,11 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
         var usageDate = usage.OccurredAt.InUtc().Date;
         if (observedByCallDate)
         {
-            // Reactivating a previously observed catalog changes today's active
-            // flag, but cannot change the order of historical observations.
+            // Rank by the latest recorded observation through the call date.
+            // A later reactivation cannot rewrite an intervening price.
             snapshots = snapshots
                 .Where(s => s.RetrievedAt.InUtc().Date <= usageDate)
-                .OrderByDescending(s => s.RetrievedAt)
+                .OrderByDescending(s => s.LastObservation(usageDate))
                 .ThenBy(s => s.Id)
                 .ToList();
         }

@@ -4374,7 +4374,8 @@ test('review outbox claims before delivery and keeps later results through resta
   assert.deepEqual(delivered.map(x=>x[1]), ['incomplete','completed'])
   assert.equal(delivered[0][0],url+'/api/adversarial-review/invocations')
   let rejected = 0
-  for (const extra of [{status:'recovered'}, {prompt:'forbidden'}, {models:[{model:'example', text:'forbidden'}]}]) {
+  for (const extra of [{status:'recovered'}, {prompt:'forbidden'}, {models:[{model:'example', text:'forbidden'}]},
+    {service:'gemini-developer-api',vendor:42}]) {
     const bad = randomUUID()
     await writeFile(join(dir,bad+'.sending'), JSON.stringify({...initial,invocationId:bad,...extra}))
     assert.equal((await drain(send)).held, ++rejected)

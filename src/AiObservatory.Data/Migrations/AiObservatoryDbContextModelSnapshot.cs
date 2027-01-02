@@ -1497,6 +1497,9 @@ namespace AiObservatory.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.PrimitiveCollection<DateTimeOffset[]>("ReobservedAt")
+                        .HasColumnType("timestamp with time zone[]");
+
                     b.Property<Instant>("RetrievedAt")
                         .HasColumnType("timestamp with time zone");
 
