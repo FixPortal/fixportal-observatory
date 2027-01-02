@@ -95,7 +95,11 @@ public sealed class UsagePriceResolver
             snapshotsBySourceId,
             cancellationToken
         );
-        var requiresClaudeContext = RequiresClaudeContext(usage, snapshots, allowHistoricalFlatClaim);
+        var requiresClaudeContext = RequiresClaudeContext(
+            usage,
+            snapshots,
+            checkProspectiveClaim: !allowHistoricalFlatClaim
+        );
 
         // The active snapshot comes first, but a refresh that retires this model must not make
         // the event unpriceable: fall through to older retained snapshots until one produces a
@@ -215,14 +219,15 @@ public sealed class UsagePriceResolver
     )
     {
         var covering = await _store.GetCoveringSnapshotsAsync(usage, snapshotsBySourceId, ct, observedByCallDate: true);
-        // A call missing its prompt band cannot carry a historical flat claim.
-        return RequiresClaudeContext(usage, covering, allowHistoricalFlatClaim: false);
+        // An admission guard for prospective claims cannot establish that
+        // an actual banded price was available on the call date.
+        return RequiresClaudeContext(usage, covering, checkProspectiveClaim: false);
     }
 
     private static bool RequiresClaudeContext(
         UsageEvent usage,
         IReadOnlyList<PricingSnapshot> snapshots,
-        bool allowHistoricalFlatClaim
+        bool checkProspectiveClaim
     )
     {
         if (usage.Provider != Provider.Anthropic || usage.Model is null)
@@ -239,7 +244,7 @@ public sealed class UsagePriceResolver
             var catalog = ParsedAnthropicCatalog(snapshot);
             if (
                 catalog.RequiresPromptContext(usage.Model, date)
-                || !allowHistoricalFlatClaim
+                || checkProspectiveClaim
                     && PricingEvidence.RequiresProspectiveClaudePromptContext(
                         usage,
                         evidence.RootElement,
