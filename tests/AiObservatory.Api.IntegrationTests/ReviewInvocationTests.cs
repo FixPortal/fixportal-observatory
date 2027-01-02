@@ -513,7 +513,7 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         (await client.PostAsJsonAsync(Route, result with { PlanSize = 1 }, ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.Conflict);
-        foreach (var outcome in new[] { "accepted", "refuted", "dropped", "indeterminate" })
+        foreach (var outcome in new[] { "accepted", "refuted", "dropped", "indeterminate", "retained-unverified" })
         {
             db.AdversarialReviewFindings.Add(
                 new AdversarialReviewFinding

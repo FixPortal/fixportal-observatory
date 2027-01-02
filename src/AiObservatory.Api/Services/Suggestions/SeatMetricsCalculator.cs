@@ -24,6 +24,10 @@ public sealed record SeatMetrics(
     int Refuted,
     int Dropped,
     int Indeterminate,
+    int RetainedUnverified,
+    int UniqueUnverified,
+    double? VerificationCoverage,
+    decimal? CostPerUniqueRetained,
     double? FalsePositiveRate,
     double? AcceptanceRate,
     decimal KnownCostUsd,
@@ -32,7 +36,11 @@ public sealed record SeatMetrics(
     int CountsOnlyRuns,
     bool SmallSample,
     IReadOnlyList<SeatWeek> ByWeek
-);
+)
+{
+    public int UniqueRetained => Unique + UniqueUnverified;
+    public int TotalRetained => Unique + Corroborated + RetainedUnverified;
+}
 
 public static class SeatMetricsCalculator
 {
@@ -47,6 +55,8 @@ public static class SeatMetricsCalculator
         public int Refuted;
         public int Dropped;
         public int Indeterminate;
+        public int RetainedUnverified;
+        public int UniqueUnverified;
     }
 
     private sealed class WeekTally : Tally
@@ -63,6 +73,7 @@ public static class SeatMetricsCalculator
         public decimal KnownCostUsd;
         public decimal DetailedKnownCostUsd;
         public int KnownCostUnique;
+        public int KnownCostUniqueRetained;
         public int UnknownCostRuns;
         public int CountsOnlyRuns;
         public SortedDictionary<string, WeekTally> Weeks { get; } = new(StringComparer.Ordinal);
@@ -205,9 +216,16 @@ public static class SeatMetricsCalculator
     {
         AccumulateFinding(seat, finding, raisingVendors);
         // Pairs with DetailedKnownCostUsd: a unique catch from an unknown-cost run has no cost in the numerator.
-        if (finding.Outcome == "accepted" && raisingVendors == 1 && !row.CostUnknown)
+        if (raisingVendors == 1 && !row.CostUnknown && row.CostUsd > 0)
         {
-            seat.KnownCostUnique++;
+            if (finding.Outcome == "accepted")
+            {
+                seat.KnownCostUnique++;
+            }
+            if (finding.Outcome is "accepted" or "retained-unverified")
+            {
+                seat.KnownCostUniqueRetained++;
+            }
         }
         seat.PeerAgreement += finding.Participants.Count(p =>
             p.Kind == "assessor" && p.Verdict == "agree" && !seatReviewers.Contains(p.Reviewer)
@@ -236,9 +254,20 @@ public static class SeatMetricsCalculator
             case "dropped":
                 target.Dropped++;
                 break;
-            default:
+            case "indeterminate":
                 target.Indeterminate++;
                 break;
+            case "retained-unverified":
+                target.RetainedUnverified++;
+                if (raisingVendors == 1)
+                {
+                    target.UniqueUnverified++;
+                }
+                break;
+            default:
+                throw new InvalidDataException(
+                    "Unsupported review finding outcome. Update Observatory before calculating seat metrics."
+                );
         }
     }
 
@@ -247,6 +276,8 @@ public static class SeatMetricsCalculator
         // Finding rows only: Accepted also carries counts-only runs' totals, which have no refuted
         // counterpart and would understate the rate for a seat with older runs.
         var settled = seat.Unique + seat.Corroborated + seat.Refuted;
+        var checkedCount = settled + seat.Indeterminate;
+        var eligible = checkedCount + seat.RetainedUnverified;
         return new SeatMetrics(
             seat.Model,
             Label(seat.Model),
@@ -260,6 +291,10 @@ public static class SeatMetricsCalculator
             seat.Refuted,
             seat.Dropped,
             seat.Indeterminate,
+            seat.RetainedUnverified,
+            seat.UniqueUnverified,
+            eligible == 0 ? null : (double)checkedCount / eligible,
+            seat.KnownCostUniqueRetained == 0 ? null : seat.DetailedKnownCostUsd / seat.KnownCostUniqueRetained,
             settled == 0 ? null : (double)seat.Refuted / settled,
             seat.Raised == 0 ? null : (double)seat.Accepted / seat.Raised,
             seat.KnownCostUsd,

@@ -25,13 +25,13 @@ public sealed class AdversarialReviewRun
     /// <summary>True when the reviewer's cost could not be measured; CostUsd is then always stored as 0 (any amount sent with the flag is discarded) and must not be averaged.</summary>
     public bool CostUnknown { get; init; }
     public long ReviewDurationMs { get; init; }
-    public int IssuesRaised { get; init; }
-    public int IssuesAccepted { get; init; }
+    public int IssuesRaised { get; set; }
+    public int IssuesAccepted { get; set; }
 
     /// <summary>
     /// Null when IssuesAccepted is zero (guard divide-by-zero).
     /// </summary>
-    public decimal? CostPerAcceptedFinding { get; init; }
+    public decimal? CostPerAcceptedFinding { get; set; }
 
     /// <summary>
     /// Number of chunks aggregated into this participant row when the run was a
@@ -44,7 +44,10 @@ public sealed class AdversarialReviewRun
     /// True once a finding set was posted for this row's run, an empty set included. A run is
     /// detailed when any of its rows carries it, so a clean run is not read as counts-only.
     /// </summary>
-    public bool FindingsCaptured { get; init; }
+    public bool FindingsCaptured { get; set; }
+
+    /// <summary>Null for unversioned reviews, including legacy detailed sets.</summary>
+    public int? ContractVersion { get; set; }
 
     /// <summary>
     /// Client-supplied utc-timestamp-slug used for idempotency.

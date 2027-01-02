@@ -65,6 +65,27 @@ public class AdversarialReviewMigrationTests : IAsyncLifetime
         rows.Should().ContainSingle(r => r.RunId == "COUNTS").Which.FindingsCaptured.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Versioned_empty_review_blocks_loss_of_contract_ownership()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = new AiObservatoryDbContext(_options);
+        var migrator = db.Database.GetService<IMigrator>();
+        await migrator.MigrateAsync(cancellationToken: ct);
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO "AdversarialReviewRuns"
+                ("Id", "Reviewer", "Model", "Role", "InputTokens", "OutputTokens", "CostUsd",
+                 "ReviewDurationMs", "IssuesRaised", "IssuesAccepted", "RunId", "RecordedAt", "FindingsCaptured", "ContractVersion")
+            VALUES (gen_random_uuid(), 'vendor', 'model', 'reviewer', 1, 1, 1, 1, 0, 0, 'EMPTY', now(), TRUE, 2);
+            """,
+            ct
+        );
+        var rollback = () => migrator.MigrateAsync("20270102040211_RetainCatalogReobservations", ct);
+        await rollback.Should().ThrowAsync<PostgresException>().WithMessage("*rollback refused*");
+        (await db.AdversarialReviewRuns.Select(r => r.ContractVersion).SingleAsync(ct)).Should().Be(2);
+    }
+
     /// <summary>
     /// A clean run (captured, no finding rows) cannot be re-derived by the Up backfill, so dropping
     /// the column would silently turn it back into a counts-only run. The rollback refuses instead.
@@ -89,7 +110,7 @@ public class AdversarialReviewMigrationTests : IAsyncLifetime
         var refused = () => migrator.MigrateAsync("20261121151305_BudgetAlertClaimInsightSetNull", ct);
 
         await refused.Should().ThrowAsync<PostgresException>().WithMessage("*rollback refused*");
-        (await db.AdversarialReviewRuns.AsNoTracking().SingleAsync(ct)).FindingsCaptured.Should().BeTrue();
+        (await db.AdversarialReviewRuns.Select(r => r.FindingsCaptured).SingleAsync(ct)).Should().BeTrue();
 
         // Once nothing would be lost the same rollback applies.
         await db.Database.ExecuteSqlRawAsync("""UPDATE "AdversarialReviewRuns" SET "FindingsCaptured" = FALSE""", ct);

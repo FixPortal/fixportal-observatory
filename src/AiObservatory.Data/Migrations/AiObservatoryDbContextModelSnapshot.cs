@@ -606,6 +606,9 @@ namespace AiObservatory.Data.Migrations
                     b.Property<int?>("ChunkCount")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("ContractVersion")
+                        .HasColumnType("integer");
+
                     b.Property<decimal?>("CostPerAcceptedFinding")
                         .HasColumnType("numeric");
 

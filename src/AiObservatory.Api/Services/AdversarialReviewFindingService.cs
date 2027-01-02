@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AiObservatory.Data.Entities;
 using AiObservatory.Data.Repositories;
@@ -7,6 +9,40 @@ namespace AiObservatory.Api.Services;
 
 public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRepository repo, IClock clock)
 {
+    private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        NumberHandling = JsonNumberHandling.Strict,
+    };
+
+    public Task<IResult> ReadFindingsAsync(JsonElement body, CancellationToken ct)
+    {
+        try
+        {
+            if (
+                body.ValueKind == JsonValueKind.Object
+                && !body.EnumerateObject()
+                    .Any(p =>
+                        p.Name.Equals("contractVersion", StringComparison.OrdinalIgnoreCase)
+                        && p.Value.ValueKind == JsonValueKind.Null
+                    )
+            )
+            {
+                var request = body.Deserialize<AdversarialReviewFindingsRequest>(WireOptions);
+                if (request != null)
+                {
+                    return RecordFindingsAsync(request, ct);
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Do not return field names or private content from an invalid request.
+        }
+        return Task.FromResult(Results.BadRequest("Invalid findings contract"));
+    }
+
     private const int MaxFindings = 2000;
     private const int MaxParticipants = 12;
 
@@ -52,10 +88,14 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
             return $"Findings is required and must hold at most {MaxFindings} entries";
         }
 
+        if (!SupportedContract(req))
+        {
+            return "Unsupported findings contract or population";
+        }
         var seen = new HashSet<(string, string)>();
         foreach (var finding in req.Findings)
         {
-            var problem = ValidateFinding(finding);
+            var problem = ValidateFinding(finding, req.ContractVersion == 2);
             if (problem is not null)
             {
                 return problem;
@@ -68,7 +108,15 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
         return null;
     }
 
-    private static string? ValidateFinding(FindingDto? finding)
+    private static bool SupportedContract(AdversarialReviewFindingsRequest req) =>
+        (req.ContractVersion, req.Population) is (null, null) or (2, "pooled-phase1");
+
+    private static bool ValidOutcome(FindingDto finding, bool versionTwo) =>
+        finding.Outcome == "retained-unverified"
+            ? versionTwo && finding.Severity is "medium" or "low"
+            : finding.Outcome != null && Outcomes.Contains(finding.Outcome);
+
+    private static string? ValidateFinding(FindingDto? finding, bool versionTwo)
     {
         if (finding is null)
         {
@@ -87,9 +135,9 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
         {
             return "Unknown severity";
         }
-        if (finding.Outcome is null || !Outcomes.Contains(finding.Outcome))
+        if (!ValidOutcome(finding, versionTwo))
         {
-            return "Unknown outcome";
+            return "Unknown outcome or invalid exemption";
         }
 
         var assessments = finding.Assessments ?? [];
@@ -164,9 +212,16 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
 
         var now = clock.GetCurrentInstant();
         var rows = req.Findings!.Select(f => ToEntity(runId, f!, now)).ToList();
-        return await repo.ReplaceFindingsAsync(runId, rows, ct)
-            ? Results.Ok(new { Findings = rows.Count })
-            : Results.NotFound();
+        try
+        {
+            return await repo.ReplaceFindingsAsync(runId, rows, req.ContractVersion, req.Repo?.Trim(), ct)
+                ? Results.Ok(new { Findings = rows.Count })
+                : Results.NotFound();
+        }
+        catch (ReviewContractConflictException)
+        {
+            return Results.Conflict("Review contract or participant mismatch.");
+        }
     }
 
     private static AdversarialReviewFinding ToEntity(string runId, FindingDto f, Instant now)
@@ -214,4 +269,10 @@ public record FindingDto(
     IReadOnlyList<FindingAssessmentDto?>? Assessments
 );
 
-public record AdversarialReviewFindingsRequest(string? RunId, string? Repo, IReadOnlyList<FindingDto?>? Findings);
+public record AdversarialReviewFindingsRequest(
+    string? RunId,
+    string? Repo,
+    IReadOnlyList<FindingDto?>? Findings,
+    int? ContractVersion = null,
+    string? Population = null
+);

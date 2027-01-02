@@ -8,6 +8,9 @@ namespace AiObservatory.Data.Repositories;
 
 public sealed class DeletedReviewException() : InvalidOperationException("This review was permanently deleted.");
 
+public sealed class ReviewContractConflictException()
+    : InvalidOperationException("Review detail conflicts with the stored run.");
+
 public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversarialReviewRepository
 {
     // Upsert keyed on the (RunId, Reviewer, Role) unique index. A re-emit for an
@@ -31,6 +34,23 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
         if (await ctx.DeletedReviews.AnyAsync(r => r.RunId == run.RunId, ct))
         {
             throw new DeletedReviewException();
+        }
+        var versioned = ctx
+            .AdversarialReviewRuns.AsNoTracking()
+            .Where(r => r.RunId == run.RunId && r.ContractVersion == 2);
+        if (await versioned.AnyAsync(ct))
+        {
+            if (run.Repo != null && await versioned.AnyAsync(r => r.Repo != null && r.Repo != run.Repo, ct))
+            {
+                throw new ReviewContractConflictException();
+            }
+            // A new participant arriving after finalisation has no attributed findings.
+            // Replacement requires every named raiser to have a reviewer row already.
+            run.ContractVersion = 2;
+            run.FindingsCaptured = true;
+            run.IssuesRaised = 0;
+            run.IssuesAccepted = 0;
+            run.CostPerAcceptedFinding = null;
         }
         var result = await UpsertAsync(run, ct);
         if (tx != null)
@@ -89,6 +109,10 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     {
         // Branch on the incoming run here so every CASE pairs a NULL with the typed column, never
         // with an untyped null parameter (Postgres would infer text and reject the assignment).
+        if (run.ContractVersion == 2)
+        {
+            return UpdateVersionedMetricsAsync(run, ct);
+        }
         var perFinding = PerFindingExpression(run);
         return ctx
             .AdversarialReviewRuns.Where(r => r.RunId == run.RunId && r.Reviewer == run.Reviewer && r.Role == run.Role)
@@ -116,6 +140,37 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
             );
     }
 #pragma warning restore S3776
+
+    // The original model owns the findings. A delayed post may correct usage only.
+    private Task<int> UpdateVersionedMetricsAsync(AdversarialReviewRun run, CancellationToken ct)
+    {
+        var participant = ctx.AdversarialReviewRuns.Where(r =>
+            r.RunId == run.RunId && r.Reviewer == run.Reviewer && r.Role == run.Role
+        );
+        if (run.CostUnknown)
+        {
+            return participant.ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(r => r.ReviewDurationMs, run.ReviewDurationMs)
+                        .SetProperty(r => r.InputTokens, r => r.CostUnknown ? run.InputTokens : r.InputTokens)
+                        .SetProperty(r => r.OutputTokens, r => r.CostUnknown ? run.OutputTokens : r.OutputTokens),
+                ct
+            );
+        }
+        return participant.ExecuteUpdateAsync(
+            s =>
+                s.SetProperty(r => r.InputTokens, run.InputTokens)
+                    .SetProperty(r => r.OutputTokens, run.OutputTokens)
+                    .SetProperty(r => r.CostUnknown, false)
+                    .SetProperty(r => r.CostUsd, run.CostUsd)
+                    .SetProperty(r => r.ReviewDurationMs, run.ReviewDurationMs)
+                    .SetProperty(
+                        r => r.CostPerAcceptedFinding,
+                        r => r.IssuesAccepted > 0 ? run.CostUsd / r.IssuesAccepted : (decimal?)null
+                    ),
+            ct
+        );
+    }
 
     // Incoming unknown over a known row: recompute against the incoming accepted count (null when
     // none). Incoming unknown over an unknown row keeps the stored null.
@@ -184,6 +239,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
             IssuesAccepted = r.IssuesAccepted,
             CostPerAcceptedFinding = r.CostPerAcceptedFinding,
             ChunkCount = r.ChunkCount,
+            ContractVersion = r.ContractVersion,
             FindingsCaptured = ctx.AdversarialReviewRuns.Any(o => o.RunId == r.RunId && o.FindingsCaptured),
             RunId = r.RunId,
             RecordedAt = r.RecordedAt,
@@ -264,6 +320,8 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     public async Task<bool> ReplaceFindingsAsync(
         string runId,
         IReadOnlyList<AdversarialReviewFinding> findings,
+        int? contractVersion = null,
+        string? repository = null,
         CancellationToken ct = default
     )
     {
@@ -271,19 +329,73 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
 
         await using var tx = await ctx.Database.BeginTransactionAsync(ct);
         await TakeFindingsLockAsync(ct);
-        if (!await ctx.AdversarialReviewRuns.AnyAsync(r => r.RunId == runId, ct))
+        var participants = ctx.AdversarialReviewRuns.Where(r => r.RunId == runId);
+        var rows = await participants.AsNoTracking().ToListAsync(ct);
+        if (rows.Count == 0)
         {
             return false;
+        }
+        if (
+            rows.Any(r =>
+                r.ContractVersion == 2 && contractVersion != 2
+                || repository != null && r.Repo != null && r.Repo != repository
+            )
+        )
+        {
+            throw new ReviewContractConflictException();
+        }
+        if (contractVersion == 2)
+        {
+            if (rows.Where(r => r.Repo != null).Select(r => r.Repo).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            {
+                throw new ReviewContractConflictException();
+            }
+            await DeriveCountsAsync(rows, findings, ct);
+        }
+        else
+        {
+            await participants.ExecuteUpdateAsync(s => s.SetProperty(r => r.FindingsCaptured, true), ct);
         }
         await ctx.AdversarialReviewFindings.Where(f => f.RunId == runId).ExecuteDeleteAsync(ct);
         ctx.AdversarialReviewFindings.AddRange(findings);
         await ctx.SaveChangesAsync(ct);
-        // Marks the run detailed even for an empty set: a clean run must not read as counts-only.
-        await ctx
-            .AdversarialReviewRuns.Where(r => r.RunId == runId)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.FindingsCaptured, true), ct);
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    private async Task DeriveCountsAsync(
+        List<AdversarialReviewRun> rows,
+        IReadOnlyList<AdversarialReviewFinding> findings,
+        CancellationToken ct
+    )
+    {
+        var vendors = rows.Where(r => r.Role == "reviewer").Select(r => r.Reviewer).ToHashSet(StringComparer.Ordinal);
+        if (vendors.Count == 0 || findings.SelectMany(f => f.Participants).Any(p => !vendors.Contains(p.Reviewer)))
+        {
+            throw new ReviewContractConflictException();
+        }
+        foreach (var row in rows)
+        {
+            // A vendor can raise one claim via several models. Never give the judge credit.
+            var attributed = findings
+                .Where(f =>
+                    row.Role == "reviewer" && f.Participants.Any(p => p.Kind == "raiser" && p.Reviewer == row.Reviewer)
+                )
+                .ToList();
+            var accepted = attributed.Count(f => f.Outcome == "accepted");
+            decimal? ratio = accepted == 0 || row.CostUnknown ? null : row.CostUsd / accepted;
+            await ctx
+                .AdversarialReviewRuns.Where(r => r.Id == row.Id)
+                .ExecuteUpdateAsync(
+                    s =>
+                        s.SetProperty(r => r.FindingsCaptured, true)
+                            .SetProperty(r => r.ContractVersion, 2)
+                            .SetProperty(r => r.IssuesRaised, attributed.Count)
+                            .SetProperty(r => r.IssuesAccepted, accepted)
+                            .SetProperty(r => r.CostPerAcceptedFinding, ratio),
+                    ct
+                );
+        }
     }
 
     public async Task<IReadOnlyList<AdversarialReviewFinding>> GetFindingsAsync(

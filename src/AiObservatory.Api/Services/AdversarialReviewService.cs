@@ -159,6 +159,10 @@ public class AdversarialReviewService(IAdversarialReviewRepository repo, IClock 
                 ? Results.Ok(new { Id = id, Updated = true })
                 : Results.Created($"/api/adversarial-review/runs/{id}", new { Id = id });
         }
+        catch (ReviewContractConflictException)
+        {
+            return Results.Conflict("Review contract mismatch.");
+        }
         catch (DeletedReviewException)
         {
             return Results.Conflict("This review was permanently deleted.");
