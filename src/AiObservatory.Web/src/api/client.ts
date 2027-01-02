@@ -321,6 +321,7 @@ export type ReviewRole = 'reviewer' | 'judge'
 
 export interface ReviewCostReport {
   activity?: {
+    roleExpectations?: boolean
     declared: number
     absent: number
     pending: number
@@ -348,6 +349,7 @@ export interface ReviewCostReport {
   subscriptionCalls: number
   subscriptionGaps: number
   unknownFunding: number
+  roleGaps?: { runId: string; chunk: string | null; role: string }[]
   chunkGaps?: { runId: string; reviewer: string; observed: number; chunkCount: number }[]
   participantRows?: number
   missingParticipants?: { runId: string; reviewer: string; role: string }[]

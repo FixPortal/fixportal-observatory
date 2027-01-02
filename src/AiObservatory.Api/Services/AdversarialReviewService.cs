@@ -146,7 +146,16 @@ public class AdversarialReviewService(IAdversarialReviewRepository repo, IClock 
             RecordedAt = clock.GetCurrentInstant(),
         };
 
-        var (id, existed) = await repo.RecordRunAsync(run, ct);
+        Guid id;
+        bool existed;
+        try
+        {
+            (id, existed) = await repo.RecordRunAsync(run, ct);
+        }
+        catch (DeletedReviewException)
+        {
+            return Results.Conflict("This review was permanently deleted.");
+        }
 
         // An existing participant row is corrected in place (last-write-wins), not
         // rejected — report it as updated rather than a no-op duplicate.
