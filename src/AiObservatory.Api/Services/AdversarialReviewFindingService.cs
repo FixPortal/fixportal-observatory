@@ -18,29 +18,30 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
 
     public Task<IResult> ReadFindingsAsync(JsonElement body, CancellationToken ct)
     {
+        if (
+            body.ValueKind != JsonValueKind.Object
+            || body.EnumerateObject()
+                .Any(p =>
+                    p.Name.Equals("contractVersion", StringComparison.OrdinalIgnoreCase)
+                    && p.Value.ValueKind == JsonValueKind.Null
+                )
+        )
+        {
+            return Task.FromResult(
+                Results.BadRequest("Expected a findings object with an optional integer contract version")
+            );
+        }
+
         try
         {
-            if (
-                body.ValueKind == JsonValueKind.Object
-                && !body.EnumerateObject()
-                    .Any(p =>
-                        p.Name.Equals("contractVersion", StringComparison.OrdinalIgnoreCase)
-                        && p.Value.ValueKind == JsonValueKind.Null
-                    )
-            )
-            {
-                var request = body.Deserialize<AdversarialReviewFindingsRequest>(WireOptions);
-                if (request != null)
-                {
-                    return RecordFindingsAsync(request, ct);
-                }
-            }
+            // A JSON object deserialised into this record cannot produce a null reference.
+            return RecordFindingsAsync(body.Deserialize<AdversarialReviewFindingsRequest>(WireOptions)!, ct);
         }
         catch (JsonException)
         {
             // Do not return field names or private content from an invalid request.
+            return Task.FromResult(Results.BadRequest("Invalid findings contract"));
         }
-        return Task.FromResult(Results.BadRequest("Invalid findings contract"));
     }
 
     private const int MaxFindings = 2000;
