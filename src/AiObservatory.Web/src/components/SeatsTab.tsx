@@ -3,6 +3,7 @@ import { useAdversarialFindings } from '../api/useAdversarialFindings'
 import { participantColor } from '../theme/providerColors'
 import {
   computeSeatMetrics,
+  UnsupportedOutcome,
   isoWeekUtc,
   type FindingRow,
   type Pivot,
@@ -47,23 +48,27 @@ interface ChartData {
 const PIVOT_OPTIONS: { id: Pivot; label: string }[] = [
   { id: 'unique', label: 'Unique accepted' },
   { id: 'corroborated', label: 'Corroborated accepted' },
+  { id: 'retainedUnverified', label: 'Retained unverified' },
   { id: 'accepted', label: 'Accepted per run' },
   { id: 'acceptanceRate', label: 'Acceptance rate' },
 ]
 
+const EMPTY_METRICS: SeatMetrics[] = []
 const TEXT_MUTED = 'var(--text-muted)'
 
 function selectedInfluence(seat: SeatMetrics, pivot: Pivot): number | null {
   if (pivot === 'acceptanceRate') return seat.acceptanceRate
   if (pivot === 'accepted') return seat.runs === 0 ? 0 : seat.accepted / seat.runs
   const detailedRuns = seat.runs - seat.countsOnlyRuns
-  if (detailedRuns === 0) return 0
+  if (detailedRuns === 0) return null
+  if (pivot === 'retainedUnverified') return seat.retainedUnverified / detailedRuns
   return (pivot === 'unique' ? seat.unique : seat.corroborated) / detailedRuns
 }
 
 function pivotHeading(pivot: Pivot): string {
   if (pivot === 'unique') return 'Unique accepted per detailed run'
   if (pivot === 'corroborated') return 'Corroborated accepted per detailed run'
+  if (pivot === 'retainedUnverified') return 'Retained without verification per detailed appearance'
   if (pivot === 'accepted') return 'Accepted per run'
   return 'Acceptance rate'
 }
@@ -337,14 +342,20 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
     findings,
     since,
     isError: findingsError,
+    incompatible,
     isLoading: findingsLoading,
   } = useAdversarialFindings()
   const [pivot, setPivot] = useState<Pivot>('unique')
   const [requestedSeatKey, setRequestedSeatKey] = useState<string | null>(null)
-  const metrics = useMemo(
-    () => computeSeatMetrics(runs, findings, pivot, since),
-    [runs, findings, pivot, since],
-  )
+  const metricsResult = useMemo(() => {
+    try {
+      return computeSeatMetrics(runs, findings, pivot, since)
+    } catch (error) {
+      if (error instanceof UnsupportedOutcome) return null
+      throw error
+    }
+  }, [runs, findings, pivot, since])
+  const metrics = metricsResult ?? EMPTY_METRICS
   const selectedKey = metrics.some((seat) => seat.key === requestedSeatKey)
     ? requestedSeatKey
     : metrics[0]?.key
@@ -359,6 +370,17 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
   const loading = runsLoading || findingsLoading
   const error = runsError || findingsError
 
+  if (
+    incompatible ||
+    metricsResult === null ||
+    runs.some((r) => r.contractVersion != null && r.contractVersion !== 2)
+  ) {
+    return (
+      <p className="panel-empty" role="alert">
+        Unsupported review findings contract. Update Observatory before comparing seats.
+      </p>
+    )
+  }
   if (error) {
     return (
       <div className="panel">
@@ -392,6 +414,11 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
         <div className="panel-title" id="seat-influence-title">
           Seat influence
         </div>
+        <p className="panel-note">
+          Each reviewer row is one appearance. Retained catches include accepted and explicitly
+          exempt findings. Verification coverage counts checked findings among detailed, non-dropped
+          findings. Legacy acceptance can include unverified findings.
+        </p>
         <div className="seat-toolbar">
           <div className="chart-toggle" role="group" aria-label="Seat influence pivot">
             {PIVOT_OPTIONS.map((option) => (
@@ -428,7 +455,7 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
               <tr>
                 <th>Seat</th>
                 <th>Selected influence</th>
-                <th>Runs</th>
+                <th>Reviewer appearances</th>
                 <th>Raised</th>
                 <th>Accepted</th>
                 <th>Unique</th>
@@ -437,10 +464,14 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
                 <th>Refuted</th>
                 <th>Dropped</th>
                 <th>Indeterminate</th>
-                <th>False-positive rate</th>
+                <th>Retained unverified</th>
+                <th>Unique unverified</th>
+                <th>Verification coverage</th>
+                <th>Refuted / settled</th>
                 <th>Acceptance rate</th>
                 <th>Known cost</th>
-                <th>Cost / unique</th>
+                <th>Cost / unique accepted</th>
+                <th>Cost / unique retained</th>
                 <th>Unknown-cost runs</th>
                 <th>Counts-only runs</th>
                 <th>Sample</th>
@@ -475,10 +506,14 @@ export function SeatsTab({ runs, runsLoading, runsError }: Props) {
                   <td>{seat.refuted}</td>
                   <td>{seat.dropped}</td>
                   <td>{seat.indeterminate}</td>
+                  <td>{seat.retainedUnverified}</td>
+                  <td>{seat.uniqueUnverified}</td>
+                  <td>{formatRate(seat.verificationCoverage)}</td>
                   <td>{formatRate(seat.falsePositiveRate)}</td>
                   <td>{formatRate(seat.acceptanceRate)}</td>
                   <td>{formatKnownCost(seat)}</td>
                   <td>{formatCost(seat.costPerUnique)}</td>
+                  <td>{formatCost(seat.costPerUniqueRetained)}</td>
                   <td>{seat.unknownCostRuns}</td>
                   <td>{seat.countsOnlyRuns}</td>
                   <td>{seat.smallSample ? 'small sample' : 'sufficient'}</td>

@@ -126,6 +126,24 @@ beforeEach(() => {
   findingsData.isLoading = false
 })
 
+test('unsupported cached outcomes suppress the comparison', () => {
+  findingsData.findings = [finding({ outcome: 'other' as FindingRow['outcome'] })]
+  renderTab()
+  expect(screen.getByRole('alert')).toHaveTextContent('Unsupported review findings contract')
+  expect(screen.queryByText('Seat metrics')).not.toBeInTheDocument()
+})
+
+test('exempt findings have a separate trend and coverage', () => {
+  findingsData.findings = [finding({ outcome: 'retained-unverified', severity: 'medium' })]
+  renderTab([run({ contractVersion: 2 })])
+  fireEvent.click(screen.getByRole('button', { name: 'Retained unverified' }))
+  expect(
+    screen.getByText('Retained without verification per detailed appearance'),
+  ).toBeInTheDocument()
+  expect(screen.getByText('1.00')).toBeInTheDocument()
+  expect(screen.getAllByText('0.0%').length).toBeGreaterThanOrEqual(2)
+})
+
 test('renders every metrics column, mixed labels, unknown cost, and small samples', () => {
   renderTab()
 
@@ -133,7 +151,7 @@ test('renders every metrics column, mixed labels, unknown cost, and small sample
   for (const header of [
     'Seat',
     'Selected influence',
-    'Runs',
+    'Reviewer appearances',
     'Raised',
     'Accepted',
     'Unique',
@@ -142,10 +160,14 @@ test('renders every metrics column, mixed labels, unknown cost, and small sample
     'Refuted',
     'Dropped',
     'Indeterminate',
-    'False-positive rate',
+    'Retained unverified',
+    'Unique unverified',
+    'Verification coverage',
+    'Refuted / settled',
     'Acceptance rate',
     'Known cost',
-    'Cost / unique',
+    'Cost / unique accepted',
+    'Cost / unique retained',
     'Unknown-cost runs',
     'Counts-only runs',
     'Sample',

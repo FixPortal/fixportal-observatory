@@ -423,6 +423,7 @@ export interface AdversarialReviewRun {
   chunkCount: number | null
   /** True once a finding set, possibly empty, was posted for this row's run. */
   findingsCaptured: boolean
+  contractVersion?: number | null
   runId: string
   recordedAt: string
 }

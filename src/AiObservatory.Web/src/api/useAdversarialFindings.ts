@@ -8,7 +8,21 @@ import { useClock } from '../lib/useClock'
 const BASE = (import.meta.env.VITE_API_BASE ?? '') + '/api'
 
 export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'unknown'
-export type FindingOutcome = 'accepted' | 'refuted' | 'dropped' | 'indeterminate'
+const outcomes = ['accepted', 'retained-unverified', 'refuted', 'dropped', 'indeterminate'] as const
+export type FindingOutcome = (typeof outcomes)[number]
+
+export function compatibleFindings(data: unknown): data is FindingRow[] {
+  return (
+    Array.isArray(data) &&
+    data.every(
+      (row: unknown) =>
+        !!row &&
+        typeof row === 'object' &&
+        'outcome' in row &&
+        outcomes.some((value) => value === row.outcome),
+    )
+  )
+}
 export type AssessmentVerdict =
   'agree' | 'false-positive' | 'needs-evidence' | 'needs-repo' | 'abstained'
 
@@ -62,12 +76,15 @@ async function getAdversarialFindings(since: string): Promise<FindingRow[]> {
       `GET /adversarial-review/findings failed: ${response.status}`,
     )
   }
-  return (await response.json()) as FindingRow[]
+  const data: unknown = await response.json()
+  if (!compatibleFindings(data)) throw new Error('Unsupported review finding outcome')
+  return data
 }
 
 export function useAdversarialFindings(): {
   findings: FindingRow[]
   since: string
+  incompatible?: boolean
   isError: boolean
   isLoading: boolean
 } {
@@ -77,9 +94,16 @@ export function useAdversarialFindings(): {
     data = [],
     isError,
     isPending,
+    error,
   } = useQuery({
     queryKey: ['adversarial-review-findings', since],
     queryFn: () => getAdversarialFindings(since),
   })
-  return { findings: data, since, isError, isLoading: isPending }
+  return {
+    findings: data,
+    since,
+    isError,
+    incompatible: error?.message === 'Unsupported review finding outcome',
+    isLoading: isPending,
+  }
 }

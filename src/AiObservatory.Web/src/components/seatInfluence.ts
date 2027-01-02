@@ -11,7 +11,7 @@ export type {
 } from '../api/useAdversarialFindings'
 
 export type RunRow = AdversarialReviewRun
-export type Pivot = 'unique' | 'corroborated' | 'accepted' | 'acceptanceRate'
+export type Pivot = 'unique' | 'corroborated' | 'accepted' | 'retainedUnverified' | 'acceptanceRate'
 
 export interface SeatMetrics {
   key: string
@@ -26,6 +26,10 @@ export interface SeatMetrics {
   refuted: number
   dropped: number
   indeterminate: number
+  retainedUnverified: number
+  uniqueUnverified: number
+  verificationCoverage: number | null
+  costPerUniqueRetained: number | null
   falsePositiveRate: number | null
   acceptanceRate: number | null
   knownCostUsd: number
@@ -45,6 +49,8 @@ interface FindingAggregates {
   refuted: number
   dropped: number
   indeterminate: number
+  retainedUnverified: number
+  uniqueUnverified: number
 }
 
 interface WeekAggregates extends FindingAggregates {
@@ -67,6 +73,7 @@ interface SeatAggregates extends FindingAggregates {
   // Unique catches from known-cost runs: pairs with detailedKnownCostUsd so a catch from a run
   // with no cost adds nothing to the numerator's divisor.
   knownCostUnique: number
+  knownCostUniqueRetained: number
   unknownCostRuns: number
   countsOnlyRuns: number
   byWeek: Map<string, WeekAggregates>
@@ -97,6 +104,8 @@ function emptyFindingAggregates(): FindingAggregates {
     refuted: 0,
     dropped: 0,
     indeterminate: 0,
+    retainedUnverified: 0,
+    uniqueUnverified: 0,
   }
 }
 
@@ -120,6 +129,7 @@ function emptySeat(model: string): SeatAggregates {
     knownCostUsd: 0,
     detailedKnownCostUsd: 0,
     knownCostUnique: 0,
+    knownCostUniqueRetained: 0,
     unknownCostRuns: 0,
     knownCostRuns: 0,
     countsOnlyRuns: 0,
@@ -146,8 +156,7 @@ function influenceFor(
     return raised === 0 ? null : (week?.accepted ?? seat.accepted) / raised
   }
   if (pivot === 'accepted') return (week?.accepted ?? seat.accepted) / (week?.runs ?? seat.runs)
-  const value =
-    pivot === 'unique' ? (week?.unique ?? seat.unique) : (week?.corroborated ?? seat.corroborated)
+  const value = (week ?? seat)[pivot]
   const detailedRuns = week?.detailedRuns ?? seat.runs - seat.countsOnlyRuns
   return detailedRuns === 0 ? 0 : value / detailedRuns
 }
@@ -184,17 +193,32 @@ function accumulateRun(seat: SeatAggregates, row: RunRow, detailedRunIds: Set<st
 const raisingVendors = (finding: FindingRow) =>
   new Set(finding.raisedBy.map((raiser) => raiser.reviewer)).size
 
+export class UnsupportedOutcome extends Error {
+  constructor(outcome: never) {
+    super(`Unsupported review finding outcome (${typeof outcome})`)
+  }
+}
+
 function accumulateFinding(target: FindingAggregates, finding: FindingRow): void {
   target.raised += 1
-  if (finding.outcome === 'accepted') {
-    target.accepted += 1
-    if (raisingVendors(finding) === 1) target.unique += 1
-    else target.corroborated += 1
-    return
+  switch (finding.outcome) {
+    case 'accepted':
+      target.accepted += 1
+      if (raisingVendors(finding) === 1) target.unique += 1
+      else target.corroborated += 1
+      break
+    case 'retained-unverified':
+      target.retainedUnverified += 1
+      if (raisingVendors(finding) === 1) target.uniqueUnverified += 1
+      break
+    case 'dropped':
+    case 'refuted':
+    case 'indeterminate':
+      target[finding.outcome] += 1
+      break
+    default:
+      throw new UnsupportedOutcome(finding.outcome)
   }
-  if (finding.outcome === 'refuted') target.refuted += 1
-  else if (finding.outcome === 'dropped') target.dropped += 1
-  else target.indeterminate += 1
 }
 
 function peerAgreementReceived(finding: FindingRow, reviewers: Set<string>): number {
@@ -234,8 +258,10 @@ function accumulateFindingForSeat(
   target: FindingTarget,
 ): void {
   accumulateFinding(seat, finding)
-  if (finding.outcome === 'accepted' && raisingVendors(finding) === 1 && !target.row.costUnknown) {
-    seat.knownCostUnique += 1
+  if (raisingVendors(finding) === 1 && !target.row.costUnknown && target.row.costUsd > 0) {
+    if (finding.outcome === 'accepted') seat.knownCostUnique += 1
+    if (finding.outcome === 'accepted' || finding.outcome === 'retained-unverified')
+      seat.knownCostUniqueRetained += 1
   }
   seat.peerAgreement += peerAgreementReceived(finding, target.reviewers)
   const week = weekFor(seat, target.row.recordedAt)
@@ -288,6 +314,8 @@ export function computeSeatMetrics(
       // Finding rows only: `accepted` also carries counts-only runs' accepted totals, which have
       // no refuted counterpart and would understate the rate for a seat with older runs.
       const settled = seat.unique + seat.corroborated + seat.refuted
+      const checked = settled + seat.indeterminate
+      const eligible = checked + seat.retainedUnverified
       return {
         key: seat.key,
         label: seat.label,
@@ -301,6 +329,13 @@ export function computeSeatMetrics(
         refuted: seat.refuted,
         dropped: seat.dropped,
         indeterminate: seat.indeterminate,
+        retainedUnverified: seat.retainedUnverified,
+        uniqueUnverified: seat.uniqueUnverified,
+        verificationCoverage: eligible === 0 ? null : checked / eligible,
+        costPerUniqueRetained:
+          seat.knownCostUniqueRetained === 0
+            ? null
+            : seat.detailedKnownCostUsd / seat.knownCostUniqueRetained,
         falsePositiveRate: settled === 0 ? null : seat.refuted / settled,
         acceptanceRate: seat.raised === 0 ? null : seat.accepted / seat.raised,
         knownCostUsd: seat.knownCostUsd,

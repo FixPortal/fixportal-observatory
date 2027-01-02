@@ -224,16 +224,36 @@ test('excludes unknown-cost runs from cost totals and ratios while counting them
 
 // The server computes the same metrics in C# (suggestion rules); both implementations are held
 // to this one fixture so they cannot drift apart. Change it only with the C# test beside it.
-test('matches the shared seat-metrics contract fixture', () => {
+test.each(['', '-v2'])('matches the shared seat-metrics contract fixture%s', (suffix) => {
   // vitest runs with the web project as its root (jsdom has no file: import.meta.url).
   const dir = resolve(process.cwd(), '../../docs/superpowers/contracts/seat-metrics')
-  const input = JSON.parse(readFileSync(resolve(dir, 'input.json'), 'utf8')) as {
+  const input = JSON.parse(readFileSync(resolve(dir, `input${suffix}.json`), 'utf8')) as {
     runs: RunRow[]
     findings: FindingRow[]
   }
-  const expected: unknown = JSON.parse(readFileSync(resolve(dir, 'expected.json'), 'utf8'))
+  const expected: unknown = JSON.parse(readFileSync(resolve(dir, `expected${suffix}.json`), 'utf8'))
 
-  expect(computeSeatMetrics(input.runs, input.findings, 'unique')).toEqual(expected)
+  const actual = computeSeatMetrics(input.runs, input.findings, 'unique')
+  if (suffix) {
+    expect(actual).toMatchObject(expected as object[])
+  } else {
+    expect(
+      actual.map(
+        ({
+          retainedUnverified,
+          uniqueUnverified,
+          costPerUniqueRetained,
+          verificationCoverage,
+          ...legacy
+        }) => {
+          expect([retainedUnverified, uniqueUnverified]).toEqual([0, 0])
+          expect(costPerUniqueRetained).toBe(legacy.costPerUnique)
+          expect([1, null]).toContain(verificationCoverage)
+          return legacy
+        },
+      ),
+    ).toEqual(expected)
+  }
 })
 
 test('a clean run posted with an empty finding set is detailed, not counts-only', () => {
