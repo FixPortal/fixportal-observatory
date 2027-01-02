@@ -17,20 +17,17 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
       (s) => s.sourceId.startsWith('review-delivery@') && (s.status !== 'fresh' || s.heldFiles),
     ) ?? []
   const a = data.activity
-  if (!a) return <p>Expected activity unknown.</p>
-  const gaps =
-    (data.roleGaps?.length ?? 0) +
-    a.pending +
-    a.absent +
-    a.inProgress +
-    data.unknownCalls +
-    data.partialCalls +
-    (data.missingParticipants?.length ?? 0)
-  let label = 'Declared roles covered in this window'
-  const uncertainDelivery = delivery.length > 0 || !statuses.isSuccess
-  if (!a.declared || a.unplanned || !a.roleExpectations || uncertainDelivery)
-    label = 'Expected activity only partly known'
-  if (gaps || a.problemGroups.length || data.chunkGaps?.length) label = 'Incomplete accounting'
+  if (!a)
+    return (
+      <>
+        <CallResults data={data} />
+        <p>Expected activity unknown.</p>
+      </>
+    )
+  const incomplete = a.pending + a.absent + a.inProgress + data.unknownCalls + data.partialCalls
+  const gaps = [data.roleGaps, data.missingParticipants, data.verificationGaps].some((rows) =>
+    Boolean(rows?.length),
+  )
   const missingRates = new Set(
     data.calls.flatMap((c) =>
       c.models
@@ -43,8 +40,29 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
   )
   const degraded =
     statuses.data?.filter((s) => sources.has(s.sourceId) && s.status !== 'fresh') ?? []
+  const uncertain = delivery.length > 0 || !statuses.isSuccess || degraded.length > 0
+  let label = 'Declared roles covered in this window'
+  if (!a.declared || a.unplanned || !a.roleExpectations || uncertain)
+    label = 'Expected activity only partly known'
+  if (incomplete || gaps || a.problemGroups.length || data.chunkGaps?.length)
+    label = 'Incomplete accounting'
+  const earlierRates = data.calls.filter((c) =>
+    c.models.some(
+      (m) =>
+        m.apiUsd != null &&
+        m.catalogObservedAt &&
+        Date.parse(m.catalogObservedAt.slice(0, 10)) < Date.parse(c.occurredAt.slice(0, 10)),
+    ),
+  ).length
   return (
     <>
+      <CallResults data={data} pricingWarning={degraded.length > 0 || statuses.isError} />
+      {!!earlierRates && (
+        <p>
+          {earlierRates} {earlierRates === 1 ? 'call uses' : 'calls use'} prices observed before the
+          call date. Check the catalog timestamps in contributing calls.
+        </p>
+      )}
       <p>
         <strong>{label}</strong> · {a.declared} planned · {a.pending} pending · {a.absent} absent
         from selection · {a.skipped} skipped · {a.inProgress} unfinished · {a.unplanned} without
@@ -54,6 +72,13 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
         Complete usage counters for {a.measured} of {data.calls.length} recorded calls. Plans cover
         declared activities only. A role match cannot verify the number of calls.
       </p>
+      {data.verificationGaps?.map((g) => (
+        <p role="alert" key={JSON.stringify(g)}>
+          {g.runId} · {g.chunkId} · {g.recorded} completed verifier{' '}
+          {g.recorded === 1 ? 'call' : 'calls'} across vendors in this window for {g.findings}{' '}
+          accepted or refuted findings. Check for batched verification or missing calls.
+        </p>
+      ))}
       {data.chunkGaps?.map((c) => (
         <p key={JSON.stringify(c)}>
           {c.runId} · {c.reviewer} · Calls recorded for {c.observed} of {c.chunkCount} reported
@@ -122,7 +147,13 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
   )
 }
 
-function CallResults({ data }: { readonly data: ReviewCostReport }) {
+function CallResults({
+  data,
+  pricingWarning,
+}: {
+  readonly data: ReviewCostReport
+  readonly pricingWarning?: boolean
+}) {
   if (!data.calls.length) return <p>No recorded invocations for this selection. Cost is unknown.</p>
   return (
     <>
@@ -130,6 +161,7 @@ function CallResults({ data }: { readonly data: ReviewCostReport }) {
         Known API equivalent <strong>{usd(data.knownUsd)}</strong> · {data.calls.length} recorded{' '}
         {data.calls.length === 1 ? 'call' : 'calls'} · {data.partialCalls} partial ·{' '}
         {data.unknownCalls} unpriced
+        {pricingWarning && ' · Pricing refresh uncertain'}
       </p>
       <p>
         Subscription subset <strong>{usd(data.subscriptionUsd)}</strong> · {data.subscriptionCalls}{' '}
@@ -179,6 +211,7 @@ function CallResults({ data }: { readonly data: ReviewCostReport }) {
                         Input {m.input ?? '—'} · output {m.output ?? '—'} · cache reads{' '}
                         {m.read ?? '—'} · writes {m.write ?? '—'} (1h {m.write1h ?? '—'})<br />
                         {m.rateKey} {m.pricingDate} {m.snapshotId}
+                        {m.catalogObservedAt && <> · Catalog observed {m.catalogObservedAt}</>}
                         {m.pricingRuleVersion && <> · rule {m.pricingRuleVersion}</>}
                       </details>
                     ))}
@@ -270,7 +303,6 @@ export function ReviewCosts() {
       )}
       {report.isSuccess && !report.isFetching && (
         <>
-          <CallResults data={report.data} />
           <Coverage data={report.data} />
           {!!report.data.missingParticipants?.length && (
             <details>

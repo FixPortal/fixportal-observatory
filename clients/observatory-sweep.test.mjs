@@ -4410,3 +4410,24 @@ test('review outbox quarantines repeated rejects without starving a later result
   assert.match(held,/\.held$/)
   assert.deepEqual(JSON.parse(await readFile(join(dir,held),'utf8')),initial)
 })
+
+test('review outbox warns locally about alternate host names without sharing another queue', async t => {
+  const root = await makeTemp('reviews-')
+  t.after(() => removeTemp(root))
+  const dir = join(root,createHash('sha256').update('http://127.0.0.1:5999').digest('hex'))
+  await mkdir(dir)
+  const warnings = []
+  t.mock.method(console, 'error', message => warnings.push(message))
+  let posted = 0
+  const drain = () => sweep.drainReviewOutbox(root,'http://localhost:5999','test',async () => true,async () => { posted++ })
+  await drain()
+  assert.equal(warnings.length,0)
+  const name = randomUUID()+'.json'
+  await writeFile(join(dir,name),'private fixture')
+  assert.deepEqual(await drain(),{acknowledged:0, held:0})
+  assert.equal(posted,0)
+  assert.equal(warnings.length,1)
+  assert.match(warnings[0],/another destination.*OBSERVATORY_URL/)
+  assert.ok(!warnings[0].includes(name))
+  assert.equal(await readFile(join(dir,name),'utf8'),'private fixture')
+})

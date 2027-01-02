@@ -1948,12 +1948,35 @@ function validReviewRecord(call, id) {
       (m.context == null || ['short','long','prompt_le_100000','prompt_gt_100000'].includes(m.context)) && reviewCounters.every(k => optionalCount(m[k])))
 }
 
+const isQueuedReview = entry => entry.isFile() && reviewUuid.test(entry.name.split('.')[0]) &&
+  /\.(sending[12]?|json|held)$/.test(entry.name)
+
+// Report possible spelling/configuration drift locally only. Never disclose
+// the existence, size or contents of another destination's queue to a server.
+async function warnOtherReviewQueues(root, active) {
+  try {
+    const dirs = await readdir(root, { withFileTypes: true })
+    for (const entry of dirs) {
+      if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name) || entry.name === active) continue
+      const files = await readdir(join(root,entry.name), { withFileTypes: true })
+      if (files.some(isQueuedReview)) {
+        console.error('Review evidence is waiting for another destination. Check that OBSERVATORY_URL matches the producer exactly, including the host name.')
+        return
+      }
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Unable to inspect other review queues. Check local access.')
+  }
+}
+
 // The existing per-destination sweep lock serializes consumers. The producer
 // publishes by atomic replace. Claim before reading so a terminal result
 // written during an HTTP request cannot be removed by that request's ACK.
 export async function drainReviewOutbox(root, destination, apiKey, stillHeld, post = observatoryFetch) {
   const url = observatoryUrl(destination)
-  const dir = join(root, createHash('sha256').update(url).digest('hex'))
+  const active = createHash('sha256').update(url).digest('hex')
+  const dir = join(root, active)
+  await warnOtherReviewQueues(root, active)
   const result = { acknowledged: 0, held: 0 }
   let entries
   try { entries = await readdir(dir, { withFileTypes: true }) }
@@ -2002,8 +2025,7 @@ export async function drainReviewOutbox(root, destination, apiKey, stillHeld, po
     }
   }
   // Include untouched files after a credential error or lock loss, plus quarantine.
-  result.held = (await readdir(dir, { withFileTypes: true })).filter(e =>
-    e.isFile() && reviewUuid.test(e.name.split('.')[0]) && /\.(sending[12]?|json|held)$/.test(e.name)).length
+  result.held = (await readdir(dir, { withFileTypes: true })).filter(isQueuedReview).length
   return result
 }
 

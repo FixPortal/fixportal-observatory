@@ -149,6 +149,13 @@ each primary record. Each array takes up to 32 role labels. GET returns
 vendors in the selected runs and UTC window, including when costs are
 filtered by vendor. One call covers only the role check. Reserve each
 known invocation separately so repeated verification can be counted.
+Every selected run must carry a declaration for the report to confirm
+role coverage. For each selected run and chunk, `verificationGaps` compares
+the distinct completed or recovered verifier calls across vendors in the
+window against accepted and refuted outcomes on file. This comparison
+can expose missing repeat calls. A batch, retry or date boundary can also
+explain a discrepancy. No synthetic calls or costs are added. Dropped and
+indeterminate findings cannot prove verification took place.
 A login can identify a subscription route without proving which credits
 or overage funded an individual request.
 
@@ -157,9 +164,11 @@ or overage funded an individual request.
    actual UTC start. Only the transition out of planned may move that time.
 3. Optionally checkpoint incomplete calls using `partial-messages` and a
    stable evidence key. Keep one cumulative vector per model. Counters may
-   increase for that session. A complete, reason-free terminal vector for
-   that same key supersedes provisional sums even if counters fell or a
-   model changed. A late checkpoint cannot replace the terminal. The report
+   increase for that session. A complete terminal vector for that same key
+   supersedes provisional sums even if counters fell or a model changed.
+   This includes a `terminal-disagreement` result, which remains marked
+   partial. Missing counters or unproven write durations cannot replace
+   those measurements. A late checkpoint cannot replace the terminal. The report
    uses only the newest revision.
 4. Submit the completed or failed call. Measured terminal counters cannot
    be overwritten. Missing dimensions can be filled without changing
@@ -177,6 +186,8 @@ The report includes catalog identity, content hash, rule version, pricing
 date and rate key for each resolved line. An active catalog first observed
 after the call date is excluded before selecting among retained catalogs.
 After a refresh outage, check source health and repeat the calculation.
+The panel flags priced calls that use a catalog observed on an earlier UTC
+date. This remains visible after recovery but does not prove an outage.
 Later rates alone cannot establish historical coverage. A context-banded
 Anthropic model needs a per-message `prompt_le_100000` or `prompt_gt_100000`
 claim on the model line. Use only deduplicated prompts in one band,
@@ -215,6 +226,24 @@ in source health. The count covers all dates and includes quarantined files,
 so it cannot be added to missing calls. Inspect the original local journal,
 compare the server revision and archive resolved holds outside the queue.
 Re-submit verified missing evidence with its original ID.
+A different hostname, even for the same loopback machine, selects a different
+queue. Check local warnings and match the producer URL exactly. The source
+health count is specific to the destination and excludes other queues.
+
+For a quarantined file, resolve the rejection first. Stop the producer and
+collector, then set `$held` to the absolute path of one inspected file in the
+correct partition. Confirm the filename starts with the payload's invocation
+UUID and that no newer queued or in-flight version exists. This PowerShell
+command makes a retry copy for the scheduled sweep and refuses to overwrite
+an existing file. The original stays in quarantine.
+
+```powershell
+[IO.File]::Copy($held, (Join-Path (Split-Path -LiteralPath $held) (([guid]::Parse((Split-Path -Leaf $held).Split('.')[0])).ToString() + '.json')), $false)
+```
+
+Restart the collector, verify the receipt and current revision, then archive
+the resolved hold outside the queue and resume the producer. The next sweep
+reports the updated count. Do not replay a deleted run.
 
 Run deletion is final. The server rejects both participant and invocation
 replays for a deleted ID with HTTP 409. Preserve any required audit export

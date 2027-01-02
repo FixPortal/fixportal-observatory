@@ -126,37 +126,118 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         var before = await db.UsageEvents.CountAsync(ct);
         var run = $"price-{Guid.NewGuid():N}";
         var query = $"{Route}?runId={run}&from=2026-12-01&until=2027-01-01";
-        var call = new
-        {
-            runId = run,
-            invocationId = Guid.NewGuid(),
-            vendor = "anthropic",
-            actor = "editor",
-            role = "judge",
-            phase = "adjudication",
-            status = "completed",
-            funding = "subscription",
-            billedUsd = 0,
-            occurredAt = "2026-12-01T00:00:00Z",
-            models = new[]
-            {
-                new
-                {
-                    model = "synthetic-price",
-                    input = 2,
-                    output = 3,
-                    read = 4,
-                    write = 5,
-                    write1h = 1,
-                },
-            },
-        };
+        var call = new ReviewCall(
+            Guid.NewGuid(),
+            run,
+            Instant.FromUtc(2026, 12, 1, 0, 0).ToDateTimeOffset(),
+            "anthropic",
+            "editor",
+            "adjudication",
+            "judge",
+            "subscription",
+            "completed",
+            [new ReviewModelUsage("synthetic-price", 2, 3, 4, 5, 1)],
+            BilledUsd: 0m
+        );
         (await client.PostAsJsonAsync(Route, call, ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.GetFromJsonAsync<JsonElement>(query, ct))
             .GetProperty("knownUsd")
             .ValueKind.Should()
             .Be(JsonValueKind.Null);
-        var at = Instant.FromUtc(2026, 11, 30, 0, 0);
+        await InstallCatalogAsync(scope, FirstCatalog, 1.25m, "fixture", ct);
+        var after = await client.GetFromJsonAsync<JsonElement>(query, ct);
+        after.GetProperty("subscriptionUsd").GetDecimal().Should().Be(0.0000244m);
+        after.GetProperty("subscriptionCalls").GetInt32().Should().Be(1);
+        after.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
+        (await db.UsageEvents.CountAsync(ct)).Should().Be(before);
+
+        await CheckContextAndPartialLinesAsync(client, call, ct);
+        // A backdated replacement seen after the call cannot evict the then-known quote.
+        await InstallCatalogAsync(scope, FirstCatalog + Duration.FromDays(10), 1.50m, "updated", ct);
+        var retained = await client.GetFromJsonAsync<JsonElement>(query, ct);
+        retained.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
+        retained
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("snapshotId")
+            .ToString()
+            .Should()
+            .Be(after.GetProperty("calls")[0].GetProperty("models")[0].GetProperty("snapshotId").ToString());
+
+        foreach (var phase in new[] { "audit", "verification", "synthesis" })
+        {
+            var another = call with { InvocationId = Guid.NewGuid(), Phase = phase, Funding = "unknown" };
+            (await client.PostAsJsonAsync(Route, another, ct)).IsSuccessStatusCode.Should().BeTrue();
+        }
+        var combined = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=Anthropic", ct);
+        combined.GetProperty("unknownFunding").GetInt32().Should().Be(3);
+        combined.GetProperty("subscriptionUsd").GetDecimal().Should().Be(0.0000244m);
+        combined.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000976m);
+        (await client.GetFromJsonAsync<JsonElement>(query + "&vendor=other", ct))
+            .GetProperty("knownUsd")
+            .ValueKind.Should()
+            .Be(JsonValueKind.Null);
+    }
+
+    private static async Task CheckContextAndPartialLinesAsync(HttpClient client, ReviewCall call, CancellationToken ct)
+    {
+        var run = call.RunId;
+        var banded = call with
+        {
+            RunId = run + "-banded",
+            InvocationId = Guid.NewGuid(),
+            Models = [call.Models[0] with { Model = "claude-haiku-5-5" }],
+        };
+        var bandQuery = $"{Route}?runId={banded.RunId}&from=2026-12-01&until=2027-01-01";
+        (await client.PostAsJsonAsync(Route, banded, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
+            .GetProperty("knownUsd")
+            .ValueKind.Should()
+            .Be(JsonValueKind.Null);
+        var qualified = banded with { Models = [banded.Models[0] with { Context = "prompt_le_100000" }] };
+        (await client.PostAsJsonAsync(Route, qualified, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
+            .GetProperty("knownUsd")
+            .GetDecimal()
+            .Should()
+            .Be(0.0000244m);
+
+        // A missing second rate must leave a visible partial result. A failed
+        // attempt can have billed tokens even if the review never completed.
+        var multi = call with
+        {
+            RunId = run + "-partial",
+            InvocationId = Guid.NewGuid(),
+            Status = "failed",
+            Models = [call.Models[0], call.Models[0] with { Model = "missing" }],
+        };
+        (await client.PostAsJsonAsync(Route, multi, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var subset = await client.GetFromJsonAsync<JsonElement>(
+            $"{Route}?runId={multi.RunId}&from=2026-12-01&until=2027-01-01",
+            ct
+        );
+        subset.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
+        subset.GetProperty("partialCalls").GetInt32().Should().Be(1);
+        subset.GetProperty("subscriptionGaps").GetInt32().Should().Be(1);
+        subset
+            .GetProperty("calls")[0]
+            .GetProperty("models")[1]
+            .GetProperty("apiUsd")
+            .ValueKind.Should()
+            .Be(JsonValueKind.Null);
+    }
+
+    private static readonly Instant FirstCatalog = Instant.FromUtc(2026, 11, 30, 0, 0);
+
+    private static async Task InstallCatalogAsync(
+        IServiceScope scope,
+        Instant observed,
+        decimal writePrice,
+        string source,
+        CancellationToken ct
+    )
+    {
+        var at = FirstCatalog;
         const string url = "https://platform.claude.com/docs/en/about-claude/pricing.md";
         AnthropicPriceEntry Banded(string band, decimal price) =>
             new(
@@ -206,136 +287,21 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
                     ]
                 )
             );
-        var json = Catalog(at, 1.25m);
+        var json = Catalog(observed, writePrice);
         await scope
             .ServiceProvider.GetRequiredService<PricingSnapshotStore>()
             .ActivateAsync(
                 new PricingSnapshotCandidate(
                     Provider.Anthropic,
                     PricingSourceIds.Claude,
-                    at,
+                    observed,
                     url,
-                    PricingSnapshotCandidate.ComputeContentHash("fixture", json),
-                    "fixture",
+                    PricingSnapshotCandidate.ComputeContentHash(source, json),
+                    source,
                     json
                 ),
                 ct
             );
-        var after = await client.GetFromJsonAsync<JsonElement>(query, ct);
-        after.GetProperty("subscriptionUsd").GetDecimal().Should().Be(0.0000244m);
-        after.GetProperty("subscriptionCalls").GetInt32().Should().Be(1);
-        after.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
-        (await db.UsageEvents.CountAsync(ct)).Should().Be(before);
-
-        var banded = call with
-        {
-            runId = run + "-banded",
-            invocationId = Guid.NewGuid(),
-            models = [call.models[0] with { model = "claude-haiku-5-5" }],
-        };
-        var bandQuery = $"{Route}?runId={banded.runId}&from=2026-12-01&until=2027-01-01";
-        (await client.PostAsJsonAsync(Route, banded, ct)).IsSuccessStatusCode.Should().BeTrue();
-        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
-            .GetProperty("knownUsd")
-            .ValueKind.Should()
-            .Be(JsonValueKind.Null);
-        var qualified = new
-        {
-            banded.runId,
-            banded.invocationId,
-            banded.funding,
-            banded.phase,
-            banded.vendor,
-            banded.role,
-            banded.actor,
-            banded.billedUsd,
-            banded.status,
-            banded.occurredAt,
-            models = new[]
-            {
-                new
-                {
-                    model = "claude-haiku-5-5",
-                    input = 2,
-                    output = 3,
-                    read = 4,
-                    write = 5,
-                    write1h = 1,
-                    context = "prompt_le_100000",
-                },
-            },
-        };
-        (await client.PostAsJsonAsync(Route, qualified, ct)).IsSuccessStatusCode.Should().BeTrue();
-        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
-            .GetProperty("knownUsd")
-            .GetDecimal()
-            .Should()
-            .Be(0.0000244m);
-
-        // A backdated replacement seen after the call cannot evict the then-known quote.
-        var later = at + Duration.FromDays(10);
-        var revised = Catalog(later, 1.50m);
-        await scope
-            .ServiceProvider.GetRequiredService<PricingSnapshotStore>()
-            .ActivateAsync(
-                new PricingSnapshotCandidate(
-                    Provider.Anthropic,
-                    PricingSourceIds.Claude,
-                    later,
-                    url,
-                    PricingSnapshotCandidate.ComputeContentHash("updated", revised),
-                    "updated",
-                    revised
-                ),
-                ct
-            );
-        var retained = await client.GetFromJsonAsync<JsonElement>(query, ct);
-        retained.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
-        retained
-            .GetProperty("calls")[0]
-            .GetProperty("models")[0]
-            .GetProperty("snapshotId")
-            .ToString()
-            .Should()
-            .Be(after.GetProperty("calls")[0].GetProperty("models")[0].GetProperty("snapshotId").ToString());
-
-        // A missing second rate must leave a visible partial result. A failed
-        // attempt can have billed tokens even if the review never completed.
-        var multi = call with
-        {
-            runId = run + "-partial",
-            invocationId = Guid.NewGuid(),
-            status = "failed",
-            models = [call.models[0], call.models[0] with { model = "missing" }],
-        };
-        (await client.PostAsJsonAsync(Route, multi, ct)).IsSuccessStatusCode.Should().BeTrue();
-        var subset = await client.GetFromJsonAsync<JsonElement>(
-            $"{Route}?runId={multi.runId}&from=2026-12-01&until=2027-01-01",
-            ct
-        );
-        subset.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
-        subset.GetProperty("partialCalls").GetInt32().Should().Be(1);
-        subset.GetProperty("subscriptionGaps").GetInt32().Should().Be(1);
-        subset
-            .GetProperty("calls")[0]
-            .GetProperty("models")[1]
-            .GetProperty("apiUsd")
-            .ValueKind.Should()
-            .Be(JsonValueKind.Null);
-
-        foreach (var phase in new[] { "audit", "verification", "synthesis" })
-        {
-            var another = call with { invocationId = Guid.NewGuid(), phase = phase, funding = "unknown" };
-            (await client.PostAsJsonAsync(Route, another, ct)).IsSuccessStatusCode.Should().BeTrue();
-        }
-        var combined = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=Anthropic", ct);
-        combined.GetProperty("unknownFunding").GetInt32().Should().Be(3);
-        combined.GetProperty("subscriptionUsd").GetDecimal().Should().Be(0.0000244m);
-        combined.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000976m);
-        (await client.GetFromJsonAsync<JsonElement>(query + "&vendor=other", ct))
-            .GetProperty("knownUsd")
-            .ValueKind.Should()
-            .Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -394,6 +360,20 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         (await client.PostAsJsonAsync(Route, result with { PlanSize = 1 }, ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.Conflict);
+        foreach (var outcome in new[] { "accepted", "refuted", "dropped", "indeterminate" })
+        {
+            db.AdversarialReviewFindings.Add(
+                new AdversarialReviewFinding
+                {
+                    RunId = run,
+                    ChunkId = "C1",
+                    FindingId = outcome,
+                    Outcome = outcome,
+                    RecordedAt = Instant.FromUtc(2026, 12, 1, 0, 0),
+                }
+            );
+        }
+        await db.SaveChangesAsync(ct);
         var report = await client.GetFromJsonAsync<JsonElement>(query, ct);
         report.GetProperty("chunkGaps")[0].GetProperty("observed").GetInt32().Should().Be(1);
         report.GetProperty("missingParticipants").GetArrayLength().Should().Be(0);
@@ -417,6 +397,43 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         var selected = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=anthropic", ct);
         selected.GetProperty("roleGaps").GetArrayLength().Should().Be(0);
         selected.GetProperty("calls").GetArrayLength().Should().Be(1);
+        var gap = selected.GetProperty("verificationGaps")[0];
+        gap.GetProperty("findings").GetInt32().Should().Be(2);
+        gap.GetProperty("recorded").GetInt32().Should().Be(0);
+        selected.GetProperty("activity").GetProperty("roleExpectations").GetBoolean().Should().BeTrue();
+        var verifier = result with
+        {
+            Vendor = "other",
+            Role = "verifier",
+            PlanId = Guid.NewGuid(),
+            PlanSize = 1,
+            ExpectedRoles = null,
+            ExpectedRunRoles = null,
+            InvocationId = Guid.NewGuid(),
+        };
+        (await client.PostAsJsonAsync(Route, verifier, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.PostAsJsonAsync(Route, verifier, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var one = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=anthropic", ct);
+        one.GetProperty("verificationGaps")[0].GetProperty("recorded").GetInt32().Should().Be(1);
+        (
+            await client.PostAsJsonAsync(
+                Route,
+                verifier with
+                {
+                    InvocationId = Guid.NewGuid(),
+                    PlanId = Guid.NewGuid(),
+                },
+                ct
+            )
+        )
+            .IsSuccessStatusCode.Should()
+            .BeTrue();
+        var two = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=anthropic", ct);
+        two.GetProperty("verificationGaps").GetArrayLength().Should().Be(0);
+        var otherRun = verifier with { RunId = run + "-older", InvocationId = Guid.NewGuid(), PlanId = Guid.NewGuid() };
+        (await client.PostAsJsonAsync(Route, otherRun, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var mixed = await client.GetFromJsonAsync<JsonElement>($"{Route}?from=2026-12-01&until=2027-01-01", ct);
+        mixed.GetProperty("activity").GetProperty("roleExpectations").GetBoolean().Should().BeFalse();
         var counts = report.GetProperty("activity");
         counts.GetProperty("declared").GetInt32().Should().Be(4);
         counts.GetProperty("absent").GetInt32().Should().Be(1);
@@ -426,8 +443,10 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         report.GetProperty("knownUsd").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
-    [Fact]
-    public async Task A_session_checkpoint_can_grow_but_a_terminal_measurement_cannot_be_overwritten()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("terminal-disagreement")]
+    public async Task A_session_checkpoint_can_grow_but_a_terminal_measurement_cannot_be_overwritten(string? reason)
     {
         var ct = TestContext.Current.CancellationToken;
         using var client = fixture.Factory.CreateAdminClient();
@@ -451,7 +470,7 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         {
             Models = [line with { Model = "corrected", Input = 0, Output = 5 }],
             Status = "completed",
-            Reason = null,
+            Reason = reason,
             Vendor = "Anthropic",
         };
         var sends = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.PostAsJsonAsync(Route, first, ct)));
