@@ -4373,9 +4373,40 @@ test('review outbox claims before delivery and keeps later results through resta
   assert.deepEqual(await readdir(dir), [])
   assert.deepEqual(delivered.map(x=>x[1]), ['incomplete','completed'])
   assert.equal(delivered[0][0],url+'/api/adversarial-review/invocations')
+  let rejected = 0
   for (const extra of [{status:'recovered'}, {prompt:'forbidden'}, {models:[{model:'example', text:'forbidden'}]}]) {
-    await writeFile(join(dir,id+'.sending'), JSON.stringify({...initial,...extra}))
-    assert.equal((await drain(send)).held,1)
+    const bad = randomUUID()
+    await writeFile(join(dir,bad+'.sending'), JSON.stringify({...initial,invocationId:bad,...extra}))
+    assert.equal((await drain(send)).held, ++rejected)
   }
   assert.equal(delivered.length,2)
+})
+
+test('review outbox quarantines repeated rejects without starving a later result', async t => {
+  const root = await makeTemp('reviews-')
+  t.after(() => removeTemp(root))
+  const url = 'https://observatory.example'
+  const dir = join(root, createHash('sha256').update(url).digest('hex'))
+  await mkdir(dir)
+  const id = randomUUID()
+  const file = join(dir,id+'.json')
+  const drain = post => sweep.drainReviewOutbox(root,url,'test',async () => true,post)
+  const initial = { invocationId: id, planId: randomUUID(), planSize: 1, producer: 'review-driver',
+    expectedRoles: ['judge','verifier'], expectedRunRoles: ['synthesizer'],
+    runId: 'r', vendor: 'example', actor: 'a', role: 'reviewer', phase: 'p1', funding: 'unknown',
+    occurredAt: '2026-12-01T00:00:00Z', models: [], status: 'incomplete' }
+  await writeFile(file,JSON.stringify(initial))
+  const reject = async () => new Response(null,{ status:409 })
+  assert.equal((await drain(reject)).held,1)
+  await writeFile(file,JSON.stringify({...initial,status:'completed',models:[{model:'a',context:'prompt_le_100000'}]}))
+  assert.equal((await drain(reject)).held,2)
+  assert.equal((await drain(reject)).held,2)
+  const accepted = await drain(async (_,key,opts) => {
+    assert.equal(JSON.parse(opts.body).status,'completed')
+    return Response.json({ invocationId:id, revision:2 })
+  })
+  assert.deepEqual(accepted,{ acknowledged:1, held:1 })
+  const [held] = await readdir(dir)
+  assert.match(held,/\.held$/)
+  assert.deepEqual(JSON.parse(await readFile(join(dir,held),'utf8')),initial)
 })

@@ -36,6 +36,38 @@ public class SweepStatusWafTests(AiObservatoryApiFactory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task Review_delivery_holds_are_independent_and_clear_only_on_explicit_zero()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = factory.CreateAdminClient();
+        var body = new
+        {
+            machine = "review-box",
+            unplaced = Array.Empty<object>(),
+            reviewHeld = 2,
+        };
+        (await client.PostAsJsonAsync(Route, body with { reviewHeld = -1 }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.BadRequest);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AiObservatoryDbContext>();
+        foreach (var count in new[] { 2, 0 })
+        {
+            (await client.PostAsJsonAsync(Route, body with { reviewHeld = count }, ct))
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent);
+            (await client.PostAsJsonAsync(Route, new { body.machine, body.unplaced }, ct))
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent);
+            var row = await db
+                .SourceSyncStates.AsNoTracking()
+                .SingleAsync(s => s.SourceId == "review-delivery@review-box", ct);
+            row.HeldFiles.Should().Be(count);
+            row.IsAvailable.Should().Be(count == 0);
+        }
+    }
+
+    [Fact]
     public async Task Unplaced_sessions_mark_unavailable_and_a_clean_report_clears_it()
     {
         var ct = TestContext.Current.CancellationToken;
