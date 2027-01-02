@@ -162,6 +162,7 @@ The pivot buttons choose the single "influence" measure used on the charts and i
 | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Unique accepted       | Unique accepted findings divided by the seat's detailed runs.                                                         |
 | Corroborated accepted | Corroborated accepted findings divided by the seat's detailed runs.                                                   |
+| Retained unverified   | Explicitly exempt findings per detailed reviewer appearance.                                                          |
 | Accepted per run      | All accepted findings (including accepted counts from runs without finding detail) divided by all of the seat's runs. |
 | Acceptance rate       | Accepted divided by raised.                                                                                           |
 
@@ -169,7 +170,7 @@ The line beneath the buttons names the active measure (for example `Unique accep
 
 ### Finding outcomes and the seat counters
 
-Each finding row has a severity (`critical`, `high`, `medium`, `low` or `unknown`) and one outcome: `accepted`, `refuted`, `dropped` or `indeterminate`. Each reviewer that raised it is listed with its model, and other participants may add an assessment with a verdict of `agree`, `false-positive`, `needs-evidence`, `needs-repo` or `abstained`.
+Each finding row has a severity (`critical`, `high`, `medium`, `low` or `unknown`) and one outcome: `accepted`, `refuted`, `dropped`, `indeterminate` or (in v2 only) `retained-unverified`. Each reviewer that raised it is listed with its model, and other participants may add an assessment with a verdict of `agree`, `false-positive`, `needs-evidence`, `needs-repo` or `abstained`.
 
 For each seat, every finding that one of its reviewers raised is counted once:
 
@@ -188,16 +189,19 @@ Uniqueness is decided by the number of distinct reviewer vendors listed on the f
 
 ### Derived measures
 
-| Column              | Formula                                                                                                                                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Selected influence  | Per the active pivot. Rates show as a percentage to one decimal; the others show to two decimals. Zero when the denominator is zero.                                                                                                 |
-| False-positive rate | Refuted divided by (unique + corroborated + refuted). `—` when that denominator is zero. Dropped and indeterminate findings are left out of both sides.                                                                              |
-| Acceptance rate     | Accepted divided by raised. `—` when nothing was raised.                                                                                                                                                                             |
-| Known cost          | Sum of cost over the seat's runs with known cost. `Unknown` when every run is unknown.                                                                                                                                               |
-| Cost / unique       | Known cost of the seat's detailed runs divided by its unique catches. `—` when there are no unique catches or no known cost. Runs without finding detail are excluded from the numerator because they cannot produce unique catches. |
-| Unknown-cost runs   | Count of the seat's runs with unknown cost.                                                                                                                                                                                          |
-| Counts-only runs    | Count of the seat's runs whose finding set was never posted. For these runs only the raised and accepted totals are available.                                                                                                       |
-| Sample              | `small sample` when the seat has fewer than five runs, otherwise `sufficient`. Treat rates for small samples with caution.                                                                                                           |
+| Column                 | Formula                                                                                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Selected influence     | Per the active pivot. Rates show as a percentage to one decimal; the others show to two decimals. Zero when the denominator is zero.                                                                                                                               |
+| Retained unverified    | Explicit exemptions, including the subset raised by only one vendor (Unique unverified).                                                                                                                                                                           |
+| Verification coverage  | Accepted, refuted and indeterminate detailed findings divided by all non-dropped detailed findings. Legacy outcomes reflect the declarations received.                                                                                                             |
+| Refuted / settled      | Refuted divided by (unique + corroborated + refuted). `—` when that denominator is zero. Dropped and indeterminate findings are left out of both sides.                                                                                                            |
+| Acceptance rate        | Accepted divided by raised. `—` when nothing was raised.                                                                                                                                                                                                           |
+| Known cost             | Sum of cost over the seat's runs with known cost. `Unknown` when every run is unknown.                                                                                                                                                                             |
+| Cost / unique retained | Known detailed cost per unique accepted or explicitly exempt catch on known-cost rows.                                                                                                                                                                             |
+| Cost / unique accepted | Known cost of the seat's detailed runs divided by its unique accepted catches from known-cost rows. `—` when there are no unique catches or no known cost. Runs without finding detail are excluded from the numerator because they cannot produce unique catches. |
+| Unknown-cost runs      | Count of the seat's runs with unknown cost.                                                                                                                                                                                                                        |
+| Counts-only runs       | Count of the seat's runs whose finding set was never posted. For these runs only the raised and accepted totals are available.                                                                                                                                     |
+| Sample                 | `small sample` when the seat has fewer than five runs, otherwise `sufficient`. Treat rates for small samples with caution.                                                                                                                                         |
 
 The accepted figure mixes two sources (finding rows for detailed runs, run-level counts for counts-only runs), whereas the false-positive rate uses finding rows only, because counts-only runs have no refuted counterpart.
 
@@ -210,7 +214,7 @@ Two charts appear above the table. They load on demand.
 
 ### Seat metrics table
 
-One row per seat with every counter and derived measure above, in this order: Seat, Selected influence, Runs, Raised, Accepted, Unique, Corroborated, Peer agreement, Refuted, Dropped, Indeterminate, False-positive rate, Acceptance rate, Known cost, Cost / unique, Unknown-cost runs, Counts-only runs, Sample. Seats are listed alphabetically by label. Click a seat name to select it.
+Each row shows one seat. Reviewer appearances count participant rows, so two vendors using one displayed model contribute two appearances. A shared finding counts once for that seat. Seats are listed alphabetically by label. Click a seat name to select it.
 
 ### Findings for the selected seat
 
@@ -261,14 +265,20 @@ A participant is identified by run id, reviewer and role. Posting the same parti
 
 ### Finding fields
 
-`POST /api/adversarial-review/findings` takes `runId`, an optional `repo`, and a `findings` array. It replaces the run's entire finding set in one transaction, so re-posting after a re-aggregation leaves no stale rows. Posting an empty `findings` array records a clean run: the run becomes a detailed run with no catches rather than a counts-only one. The run must already exist (`404` otherwise), and a `repo` that disagrees with the run rows is rejected.
+For version 2, include `"contractVersion": 2` and `"population": "pooled-phase1"` beside `findings`. Only send detail after reconciling every pooled first-round source. Keep discoveries from later stages without an original raiser outside this set. Merge equivalent sources under the ordinally first chunk and finding ID, preserving each contributing vendor and model once. Send only the documented fields. Leave claims, file paths and verdict evidence local.
+
+Use `accepted` for a retained claim confirmed independently on its final revision. An uncontested Medium or Low explicitly exempt from checking and never checked is `retained-unverified`. A returned inconclusive check is `indeterminate`. If a required check is missing or evidence conflicts, hold the detail. Keep participant and usage delivery independent. Exemptions create no expected verifier call. The invocation comparison counts accepted and refuted findings by representative chunk. Batched or cross-chunk verification can still explain a gap.
+
+Deploy readers and API first. Refresh open tabs before enabling v2 producers. A legacy reader may misclassify an exemption. A versioned submission sets the run contract even for an empty array. The server counts each distinct finding once per raising vendor and credits only accepted findings as accepted. Subsequent participant updates preserve those counts. Correct the entire set with another v2 submission. An unversioned replacement returns `409` after v2. Do not downgrade the server while versioned runs exist.
+
+`POST /api/adversarial-review/findings` takes `runId`, an optional `repo`, and a `findings` array. It replaces the run's entire finding set in one transaction, so re-posting after a re-aggregation leaves no stale rows. An explicit empty array records zero findings in scope. Other stages can still discover issues. The run must already exist (`404` otherwise), and a `repo` that disagrees with the run rows is rejected.
 
 | Rule                     | Limit                                                                                                                             |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | Findings per request     | At most 2000.                                                                                                                     |
 | `chunkId`, `findingId`   | 1 to 40 characters from letters, digits, `.`, `_`, `-`. The pair must be unique within one request.                               |
 | `severity`               | `critical`, `high`, `medium`, `low` or `unknown`.                                                                                 |
-| `outcome`                | `accepted`, `refuted`, `dropped` or `indeterminate`.                                                                              |
+| `outcome`                | `accepted`, `refuted`, `dropped`, `indeterminate` or (in v2 only) `retained-unverified`.                                          |
 | `raisedBy`               | At least one `{reviewer, model}`. The same reviewer and model must not repeat; one vendor with two different models is two seats. |
 | `assessments`            | Optional `{reviewer, model, verdict}` entries. Verdicts: `agree`, `false-positive`, `needs-evidence`, `needs-repo`, `abstained`.  |
 | Participants per finding | `raisedBy` plus `assessments` at most 12.                                                                                         |

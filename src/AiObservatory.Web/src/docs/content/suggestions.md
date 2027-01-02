@@ -34,7 +34,7 @@ Evidence, when expanded, shows:
 
 - the figures behind the finding, each with a label, a value and a unit,
 - `Window: <from> to <to>`, the dates the rule read,
-- `Sample size: N`, counted per rule: settled findings for the high-false-positive rule and accepted catches for the confirmation-only rule, and
+- `Sample size: N`, counted per rule: settled findings for the high-false-positive rule and retained catches for the confirmation-only rule, and
 - `Run ids: ...` for seat rules, the seat's detailed runs, up to 20.
 
 Plan rules that compare costs include two descriptive figures, labelled `fxRate` and `fxSource`, which record the exchange rate used and where it came from.
@@ -64,24 +64,24 @@ All windows end on the last complete UTC day, which is yesterday.
 
 Seat rules read the panel runs recorded in the seat window. They use only detailed runs: runs whose finding set was posted, an empty set included. History that holds counts only never satisfies a minimum. A seat's counts come from findings:
 
-- **Unique catch:** an accepted finding that exactly one reviewer raised.
-- **Corroborated catch:** an accepted finding that more than one reviewer raised.
+- **Unique catch:** a retained finding that exactly one reviewer raised.
+- **Corroborated catch:** a retained finding that more than one reviewer raised.
 - **Refuted:** a finding whose outcome was refuted.
-- **Settled:** unique, corroborated and refuted findings together.
+- **Settled:** accepted and refuted findings only. Retained catches also include explicitly exempt findings.
 
-| Rule                       | Fires when                                                                                                               | Severity  | Figure used to reopen           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------- | ------------------------------- |
-| `seat.no-unique-catch`     | The seat has at least `MinDetailedRuns` detailed runs and no unique catch                                                | Attention | `Detailed runs`                 |
-| `seat.high-false-positive` | The seat has at least `MinSettledFindings` settled findings and the refuted share is above `FalsePositiveThreshold`      | Attention | `False-positive rate`           |
-| `seat.confirmation-only`   | The seat has at least `MinCatchesForConfirmationOnly` accepted catches and every one was also raised by another reviewer | Info      | `Corroborated accepted catches` |
-| `seat.cost-outlier`        | The seat's cost per unique catch is more than `CostOutlierMultiple` times the median of its peers                        | Attention | `Cost per unique catch`         |
+| Rule                       | Fires when                                                                                                               | Severity  | Figure used to reopen            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------- | -------------------------------- |
+| `seat.no-unique-catch`     | The seat has at least `MinDetailedRuns` detailed runs and no unique catch                                                | Attention | `Detailed runs`                  |
+| `seat.high-false-positive` | The seat has at least `MinSettledFindings` settled findings and the refuted share is above `FalsePositiveThreshold`      | Attention | `False-positive rate`            |
+| `seat.confirmation-only`   | The seat has at least `MinCatchesForConfirmationOnly` retained catches and every one was also raised by another reviewer | Info      | `Corroborated retained catches`  |
+| `seat.cost-outlier`        | The seat's cost per unique retained catch is more than `CostOutlierMultiple` times the median of its peers               | Attention | `Cost per unique retained catch` |
 
 For `seat.high-false-positive`, the rate is refuted findings divided by settled findings.
 
 For `seat.cost-outlier`:
 
-- A seat takes part, as a subject or as a peer, only if it has at least `CostOutlierMinPeerRuns` detailed runs and a cost per unique catch.
-- Cost per unique catch is the known cost of the seat's detailed runs divided by its unique catches. A seat with no unique catches, or no known cost, has none.
+- A seat takes part, as a subject or as a peer, only if it has at least `CostOutlierMinPeerRuns` detailed runs and a cost per unique retained catch.
+- Cost per unique retained catch is the known cost of the seat's detailed runs divided by unique retained catches on those same known-cost rows. The cost per unique accepted catch is shown separately and has no trigger. A seat with no unique catches, or no known cost, has none.
 - A seat is judged only when at least `CostOutlierMinPeers` other seats take part. The comparison value is the median of those peers.
 
 ### Plan rules
@@ -159,8 +159,8 @@ Set these in the `Suggestions` configuration section, or as environment variable
 | `MinDetailedRuns`               | `5`     | Detailed runs a seat needs before `seat.no-unique-catch` judges it. Greater than zero.                      |
 | `MinSettledFindings`            | `10`    | Settled findings a seat needs before `seat.high-false-positive` judges it. Greater than zero.               |
 | `FalsePositiveThreshold`        | `0.5`   | Refuted share above which a seat fires. Greater than 0 and at most 1.                                       |
-| `MinCatchesForConfirmationOnly` | `10`    | Accepted catches a seat needs before `seat.confirmation-only` judges it. Greater than zero.                 |
-| `CostOutlierMultiple`           | `3`     | Multiple of the peer median cost per unique catch that makes a seat an outlier. Greater than zero.          |
+| `MinCatchesForConfirmationOnly` | `10`    | Retained catches a seat needs before `seat.confirmation-only` judges it. Greater than zero.                 |
+| `CostOutlierMultiple`           | `3`     | Multiple of the peer median cost per unique retained catch that makes a seat an outlier. Greater than zero. |
 | `CostOutlierMinPeerRuns`        | `3`     | Detailed runs a seat needs to take part in the cost comparison. Greater than zero.                          |
 | `CostOutlierMinPeers`           | `3`     | Peers needed to form a median. Greater than zero.                                                           |
 | `PlanWindowDays`                | `30`    | Days of usage the plan rules read, ending yesterday (UTC). Greater than zero.                               |
