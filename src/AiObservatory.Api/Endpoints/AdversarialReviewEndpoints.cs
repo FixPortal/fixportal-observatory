@@ -50,6 +50,7 @@ public static class AdversarialReviewEndpoints
                         r.CostPerAcceptedFinding,
                         r.ChunkCount,
                         r.FindingsCaptured,
+                        r.ContractVersion,
                         r.RunId,
                         recordedAt = r.RecordedAt.ToString(),
                     })
@@ -59,9 +60,10 @@ public static class AdversarialReviewEndpoints
 
         app.MapPost(
                 "/adversarial-review/findings",
-                (AdversarialReviewFindingsRequest req, AdversarialReviewFindingService svc, HttpContext ctx) =>
-                    svc.RecordFindingsAsync(req, ctx.RequestAborted)
+                (System.Text.Json.JsonElement req, AdversarialReviewFindingService svc, HttpContext ctx) =>
+                    svc.ReadFindingsAsync(req, ctx.RequestAborted)
             )
+            .Accepts<AdversarialReviewFindingsRequest>("application/json")
             .WithName("RecordAdversarialReviewFindings");
 
         app.MapGet(

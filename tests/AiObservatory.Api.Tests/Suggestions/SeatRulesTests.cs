@@ -53,6 +53,51 @@ public class SeatRulesTests
             0.79m
         );
 
+    [Fact]
+    public void Unique_exempt_catches_prevent_both_redundancy_suggestions()
+    {
+        var findings = Enumerable
+            .Range(1, 10)
+            .Select(i => Finding("R1", $"F{i}", "retained-unverified", "a", "b"))
+            .Append(Finding("R1", "solo", "retained-unverified", "a"));
+        var inputs = Inputs(Rows(5, "a", "b"), findings);
+        new SeatNoUniqueCatchRule()
+            .Evaluate(inputs, Options)
+            .Candidates.Should()
+            .ContainSingle()
+            .Which.Subject.Should()
+            .Be("model-b");
+        new SeatConfirmationOnlyRule()
+            .Evaluate(inputs, Options)
+            .Candidates.Should()
+            .ContainSingle()
+            .Which.Subject.Should()
+            .Be("model-b");
+        new SeatHighFalsePositiveRule().Evaluate(inputs, Options).Evaluated.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Outlier_counts_unique_exempt_catches_and_discloses_no_verified_cost()
+    {
+        var world = OutlierWorld(10m, subjectHasUnique: false);
+        var inputs = world with { Findings = [.. world.Findings, Finding("R1", "solo", "retained-unverified", "s")] };
+        var candidate = new SeatCostOutlierRule().Evaluate(inputs, Options).Candidates.Should().ContainSingle().Which;
+        candidate
+            .Evidence.Figures.Should()
+            .Contain(f => f.Label == "Unique retained without verification" && f.Value.Equals(1));
+        candidate
+            .Evidence.Figures.Should()
+            .Contain(f => f.Label == "Cost per unique accepted catch" && f.Value.Equals("Unavailable"));
+    }
+
+    [Fact]
+    public void Unsupported_outcome_in_stored_detail_stops_seat_analytics()
+    {
+        var calculate = () =>
+            SeatMetricsCalculator.Compute(Rows(1, "a").ToList(), [Finding("R1", "F1", "future", "a")]);
+        calculate.Should().Throw<InvalidDataException>().WithMessage("*Unsupported*");
+    }
+
     // n runs, each with a row for every reviewer.
     private static IEnumerable<AdversarialReviewRun> Rows(int runCount, params string[] reviewers) =>
         Enumerable.Range(1, runCount).SelectMany(i => reviewers.Select(r => Run(r, ModelOf(r), $"R{i}")));

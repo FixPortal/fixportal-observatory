@@ -23,6 +23,172 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         Factory.Services.GetRequiredService<IClock>().GetCurrentInstant().Should().Be(FixedClockApiFactory.Now);
     }
 
+    private static JsonObject VersionedBody(string runId)
+    {
+        var body = JsonNode
+            .Parse(
+                """
+                {
+                  "repo":"example-app", "contractVersion":2, "population":"pooled-phase1",
+                  "findings":[
+                    {"chunkId":"single","findingId":"F1","severity":"medium","outcome":"accepted",
+                     "raisedBy":[{"reviewer":"zai","model":"a"},{"reviewer":"zai","model":"b"}],"assessments":[]},
+                    {"chunkId":"single","findingId":"F2","severity":"medium","outcome":"retained-unverified",
+                     "raisedBy":[{"reviewer":"zai","model":"b"}],"assessments":[]}
+                  ]
+                }
+                """
+            )!
+            .AsObject();
+        body["runId"] = runId;
+        return body;
+    }
+
+    [Fact]
+    public async Task Versioned_detail_owns_counts_across_correction_empty_replacement_and_late_posts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = Factory.CreateAdminClient();
+        var id = $"v2-{Guid.NewGuid():N}";
+        await SeedRunAsync(client, id);
+        var body = VersionedBody(id);
+        var route = $"/api/adversarial-review/runs?runId={id}";
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var first = (await client.GetFromJsonAsync<JsonElement>(route, ct))[0];
+        first.GetProperty("contractVersion").GetInt32().Should().Be(2);
+        first.GetProperty("issuesRaised").GetInt32().Should().Be(2);
+        first.GetProperty("issuesAccepted").GetInt32().Should().Be(1);
+        var rows = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
+        rows[1].GetProperty("outcome").GetString().Should().Be("retained-unverified");
+
+        body["findings"]![1]!["outcome"] = "accepted";
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        await SeedRunAsync(client, id);
+        var corrected = (await client.GetFromJsonAsync<JsonElement>(route, ct))[0];
+        corrected.GetProperty("issuesAccepted").GetInt32().Should().Be(2);
+        corrected.GetProperty("costPerAcceptedFinding").GetDecimal().Should().Be(0.5m);
+
+        body["findings"] = new JsonArray();
+        var legacy = new { runId = id, findings = Array.Empty<object>() };
+        var posts = await Task.WhenAll(
+            client.PostAsJsonAsync(FindingsRoute, legacy, ct),
+            client.PostAsJsonAsync(FindingsRoute, body, ct)
+        );
+        posts[0].StatusCode.Should().Be(HttpStatusCode.Conflict);
+        posts[1].StatusCode.Should().Be(HttpStatusCode.OK);
+        await SeedRunAsync(client, id, reviewer: "openai");
+        await SeedRunAsync(client, id);
+        var final = await client.GetFromJsonAsync<JsonElement>(route, ct);
+        final.GetArrayLength().Should().Be(2);
+        foreach (var row in final.EnumerateArray())
+        {
+            row.GetProperty("contractVersion").GetInt32().Should().Be(2);
+            row.GetProperty("findingsCaptured").GetBoolean().Should().BeTrue();
+            row.GetProperty("issuesRaised").GetInt32().Should().Be(0);
+            row.GetProperty("issuesAccepted").GetInt32().Should().Be(0);
+            row.GetProperty("costPerAcceptedFinding").ValueKind.Should().Be(JsonValueKind.Null);
+        }
+    }
+
+    [Fact]
+    public async Task A_judge_sharing_the_vendor_gets_no_credit_and_stale_detail_cannot_revive_a_deleted_run()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = Factory.CreateAdminClient();
+        var id = $"role-v2-{Guid.NewGuid():N}";
+        await SeedRunAsync(client, id);
+        var judge = new
+        {
+            Reviewer = "zai",
+            Model = "judge",
+            Role = "judge",
+            RunId = id,
+            Repo = "example-app",
+            InputTokens = 1,
+            OutputTokens = 1,
+            CostUsd = 1m,
+            ReviewDurationMs = 1,
+            IssuesRaised = 0,
+            IssuesAccepted = 0,
+        };
+        const string runs = "/api/adversarial-review/runs";
+        (await client.PostAsJsonAsync(runs, judge, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var body = VersionedBody(id);
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var participants = await client.GetFromJsonAsync<JsonElement>($"{runs}?runId={id}", ct);
+        var row = participants.EnumerateArray().Single(r => r.GetProperty("role").GetString() == "judge");
+        row.GetProperty("issuesRaised").GetInt32().Should().Be(0);
+        row.GetProperty("issuesAccepted").GetInt32().Should().Be(0);
+        (await client.DeleteAsync($"{runs}/{id}", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.PostAsJsonAsync(runs, judge, ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Theory]
+    [InlineData("unversioned")]
+    [InlineData("unknown")]
+    [InlineData("missing")]
+    [InlineData("private")]
+    [InlineData("high")]
+    [InlineData("future")]
+    [InlineData("population")]
+    [InlineData("duplicate")]
+    [InlineData("foreign")]
+    public async Task Invalid_versioned_replacement_keeps_the_previous_set(string mutation)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = Factory.CreateAdminClient();
+        var id = $"bad-v2-{Guid.NewGuid():N}";
+        await SeedRunAsync(client, id);
+        var body = VersionedBody(id);
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var finding = body["findings"]![1]!;
+        switch (mutation)
+        {
+            case "unversioned":
+                body.Remove("contractVersion");
+                body.Remove("population");
+                break;
+            case "unknown":
+                finding["outcome"] = "other";
+                break;
+            case "missing":
+                body.Remove("findings");
+                break;
+            case "private":
+                finding["report"] = "private text";
+                break;
+            case "high":
+                finding["severity"] = "high";
+                break;
+            case "future":
+                body["contractVersion"] = 3;
+                break;
+            case "population":
+                body["population"] = "other";
+                break;
+            case "foreign":
+                finding["raisedBy"]![0]!["reviewer"] = "absent";
+                break;
+            case "duplicate":
+                break;
+            default:
+                throw new ArgumentException("Unknown fixture", nameof(mutation));
+        }
+        var json = body.ToJsonString();
+        if (mutation == "duplicate")
+        {
+            json = json.Insert(1, "\"contractVersion\":2,");
+        }
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        var response = await client.PostAsync(FindingsRoute, content, ct);
+        response.StatusCode.Should().Be(mutation == "foreign" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(ct)).Should().NotContain("private text");
+        var rows = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
+        rows.GetArrayLength().Should().Be(2);
+        rows[1].GetProperty("outcome").GetString().Should().Be("retained-unverified");
+    }
+
     private static string FixtureDir()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -118,17 +118,19 @@ public class SeatMetricsCalculatorTests
         };
     }
 
-    [Fact]
-    public async Task Matches_the_shared_seat_metrics_contract_fixture()
+    [Theory]
+    [InlineData("")]
+    [InlineData("-v2")]
+    public async Task Matches_the_shared_seat_metrics_contract_fixture(string suffix)
     {
         var ct = TestContext.Current.CancellationToken;
         var dir = ContractDirectory("seat-metrics");
         var input = JsonSerializer.Deserialize<FixtureInput>(
-            await File.ReadAllTextAsync(Path.Combine(dir, "input.json"), ct),
+            await File.ReadAllTextAsync(Path.Combine(dir, $"input{suffix}.json"), ct),
             Json
         )!;
         var expected = JsonSerializer.Deserialize<List<SeatMetrics>>(
-            await File.ReadAllTextAsync(Path.Combine(dir, "expected.json"), ct),
+            await File.ReadAllTextAsync(Path.Combine(dir, $"expected{suffix}.json"), ct),
             Json
         )!;
         var runs = input
@@ -165,7 +167,23 @@ public class SeatMetricsCalculatorTests
         actual.Select(a => a.Key).Should().Equal(expected.Select(e => e.Key));
         foreach (var (a, e) in actual.Zip(expected))
         {
-            AssertSame(a, e);
+            if (suffix.Length == 0)
+            {
+                AssertSame(a, e);
+                continue;
+            }
+            a.Indeterminate.Should().Be(e.Indeterminate, e.Key);
+            a.RetainedUnverified.Should().Be(e.RetainedUnverified);
+            a.UniqueUnverified.Should().Be(e.UniqueUnverified);
+            AssertRate(a.VerificationCoverage, e.VerificationCoverage, e.Key);
+            a.CostPerUniqueRetained.Should().Be(e.CostPerUniqueRetained);
+            a.Raised.Should().Be(e.Raised);
+            a.Accepted.Should().Be(e.Accepted);
+            a.Dropped.Should().Be(e.Dropped);
+            a.Refuted.Should().Be(e.Refuted);
+            a.CostPerUnique.Should().Be(e.CostPerUnique);
+            AssertRate(a.AcceptanceRate, e.AcceptanceRate, e.Key);
+            AssertRate(a.FalsePositiveRate, e.FalsePositiveRate, e.Key);
         }
     }
 

@@ -49,6 +49,8 @@ public interface IAdversarialReviewRepository
     Task<bool> ReplaceFindingsAsync(
         string runId,
         IReadOnlyList<AdversarialReviewFinding> findings,
+        int? contractVersion = null,
+        string? repository = null,
         CancellationToken ct = default
     );
 

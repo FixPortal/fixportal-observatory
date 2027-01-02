@@ -76,15 +76,21 @@ public sealed class SeatNoUniqueCatchRule : SeatRuleBase
     {
         var judged = Metrics(inputs).Where(s => DetailedRuns(s) >= options.MinDetailedRuns).ToList();
         var candidates = judged
-            .Where(s => s.Unique == 0)
+            .Where(s => s.UniqueRetained == 0)
             .Select(s =>
                 Candidate(
                     inputs,
                     s,
                     DetailedRuns(s),
-                    $"Seat {s.Label} added no unique accepted catch in {DetailedRuns(s)} runs",
+                    $"Seat {s.Label} added no unique retained catch in {DetailedRuns(s)} runs",
                     "Detailed runs",
                     new SuggestionFigure("Detailed runs", DetailedRuns(s), "runs"),
+                    new SuggestionFigure("Unique retained without verification", s.UniqueUnverified, "findings"),
+                    new SuggestionFigure(
+                        "Corroborated without verification",
+                        s.RetainedUnverified - s.UniqueUnverified,
+                        "findings"
+                    ),
                     new SuggestionFigure("Unique accepted catches", s.Unique, "findings"),
                     new SuggestionFigure("Corroborated accepted catches", s.Corroborated, "findings"),
                     new SuggestionFigure("Known cost", s.KnownCostUsd, "USD")
@@ -143,19 +149,24 @@ public sealed class SeatConfirmationOnlyRule : SeatRuleBase
 
     public override RuleOutcome Evaluate(SuggestionInputs inputs, SuggestionOptions options)
     {
-        var judged = Metrics(inputs)
-            .Where(s => s.Unique + s.Corroborated >= options.MinCatchesForConfirmationOnly)
-            .ToList();
+        var judged = Metrics(inputs).Where(s => s.TotalRetained >= options.MinCatchesForConfirmationOnly).ToList();
         var candidates = judged
-            .Where(s => s.Unique == 0)
+            .Where(s => s.UniqueRetained == 0)
             .Select(s =>
                 Candidate(
                     inputs,
                     s,
-                    s.Unique + s.Corroborated,
-                    $"Seat {s.Label}'s accepted catches were all also raised by another seat ({s.Corroborated} of {s.Corroborated})",
-                    "Corroborated accepted catches",
+                    s.TotalRetained,
+                    $"Seat {s.Label}'s retained catches were all also raised by another seat ({s.TotalRetained} of {s.TotalRetained})",
+                    "Corroborated retained catches",
+                    new SuggestionFigure("Corroborated retained catches", s.TotalRetained, "findings"),
                     new SuggestionFigure("Corroborated accepted catches", s.Corroborated, "findings"),
+                    new SuggestionFigure("Unique retained without verification", s.UniqueUnverified, "findings"),
+                    new SuggestionFigure(
+                        "Corroborated without verification",
+                        s.RetainedUnverified - s.UniqueUnverified,
+                        "findings"
+                    ),
                     new SuggestionFigure("Unique accepted catches", s.Unique, "findings")
                 )
             )
@@ -163,7 +174,7 @@ public sealed class SeatConfirmationOnlyRule : SeatRuleBase
         return Outcome(
             candidates,
             judged.Select(s => s.Key).ToList(),
-            $"No seat has {options.MinCatchesForConfirmationOnly} accepted catches in the last {options.SeatWindowDays} days yet"
+            $"No seat has {options.MinCatchesForConfirmationOnly} retained catches in the last {options.SeatWindowDays} days yet"
         );
     }
 }
@@ -174,34 +185,53 @@ public sealed class SeatCostOutlierRule : SeatRuleBase
 
     public override RuleOutcome Evaluate(SuggestionInputs inputs, SuggestionOptions options)
     {
-        // A seat takes part only with enough detailed runs AND a cost per unique catch; a seat
+        // A seat takes part only with enough detailed runs AND a cost per unique retained catch; a seat
         // without one is neither judged nor used as a peer.
         var eligible = Metrics(inputs)
-            .Where(s => DetailedRuns(s) >= options.CostOutlierMinPeerRuns && s.CostPerUnique is not null)
+            .Where(s => DetailedRuns(s) >= options.CostOutlierMinPeerRuns && s.CostPerUniqueRetained is not null)
             .ToList();
         var candidates = new List<SuggestionCandidate>();
         var judged = new List<string>();
         foreach (var seat in eligible)
         {
-            var peers = eligible.Where(p => p.Key != seat.Key).Select(p => p.CostPerUnique!.Value).Order().ToList();
+            var peers = eligible
+                .Where(p => p.Key != seat.Key)
+                .Select(p => p.CostPerUniqueRetained!.Value)
+                .Order()
+                .ToList();
             if (peers.Count < options.CostOutlierMinPeers)
             {
                 continue;
             }
             judged.Add(seat.Key);
             var median = Median(peers);
-            if (median > 0 && seat.CostPerUnique > options.CostOutlierMultiple * median)
+            if (median > 0 && seat.CostPerUniqueRetained > options.CostOutlierMultiple * median)
             {
-                var ratio = (double)(seat.CostPerUnique.Value / median);
+                var ratio = (double)(seat.CostPerUniqueRetained.Value / median);
                 candidates.Add(
                     Candidate(
                         inputs,
                         seat,
                         DetailedRuns(seat),
-                        $"Seat {seat.Label} costs ${Fixed((double)seat.CostPerUnique.Value)} per unique catch, {Fixed(ratio, "0.#")}x its peers' median",
-                        "Cost per unique catch",
-                        new SuggestionFigure("Cost per unique catch", Math.Round(seat.CostPerUnique.Value, 4), "USD"),
-                        new SuggestionFigure("Peer median cost per unique catch", Math.Round(median, 4), "USD"),
+                        $"Seat {seat.Label} costs ${Fixed((double)seat.CostPerUniqueRetained.Value)} per unique retained catch, {Fixed(ratio, "0.#")}x its peers' median",
+                        "Cost per unique retained catch",
+                        new SuggestionFigure(
+                            "Cost per unique retained catch",
+                            Math.Round(seat.CostPerUniqueRetained.Value, 4),
+                            "USD"
+                        ),
+                        new SuggestionFigure(
+                            "Peer median cost per unique retained catch",
+                            Math.Round(median, 4),
+                            "USD"
+                        ),
+                        new SuggestionFigure("Unique accepted catches", seat.Unique, "findings"),
+                        new SuggestionFigure("Unique retained without verification", seat.UniqueUnverified, "findings"),
+                        new SuggestionFigure(
+                            "Cost per unique accepted catch",
+                            seat.CostPerUnique is decimal verified ? Math.Round(verified, 4) : "Unavailable",
+                            "USD"
+                        ),
                         new SuggestionFigure("Peers compared", peers.Count, "seats")
                     )
                 );
@@ -210,7 +240,7 @@ public sealed class SeatCostOutlierRule : SeatRuleBase
         return Outcome(
             candidates,
             judged,
-            $"Fewer than {options.CostOutlierMinPeers} peer seats have a cost per unique catch in the last {options.SeatWindowDays} days"
+            $"Fewer than {options.CostOutlierMinPeers} peer seats have a cost per unique retained catch in the last {options.SeatWindowDays} days"
         );
     }
 

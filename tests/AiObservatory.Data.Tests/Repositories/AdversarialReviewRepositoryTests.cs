@@ -95,7 +95,7 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
         await _repo.RecordRunAsync(Run("CLEAN", "anthropic", "judge", "opus"), ct);
         await _repo.RecordRunAsync(Run("OTHER", "zai", "reviewer", "glm"), ct);
 
-        (await _repo.ReplaceFindingsAsync("CLEAN", [], ct)).Should().BeTrue();
+        (await _repo.ReplaceFindingsAsync("CLEAN", [], ct: ct)).Should().BeTrue();
         await _repo.RecordRunAsync(Run("CLEAN", "zai", "reviewer", "glm", raised: 0, accepted: 0), ct);
 
         (await _repo.GetRunsAsync("CLEAN", ct)).Should().HaveCount(2).And.OnlyContain(r => r.FindingsCaptured);
@@ -113,7 +113,7 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             Run("SPLIT", "zai", "reviewer", "glm", recordedAt: floor - Duration.FromDays(1)),
             ct
         );
-        (await _repo.ReplaceFindingsAsync("SPLIT", [], ct)).Should().BeTrue();
+        (await _repo.ReplaceFindingsAsync("SPLIT", [], ct: ct)).Should().BeTrue();
         await _repo.RecordRunAsync(
             Run("SPLIT", "openai", "reviewer", "gpt", recordedAt: floor + Duration.FromHours(1)),
             ct
