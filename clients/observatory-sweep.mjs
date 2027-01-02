@@ -2022,6 +2022,7 @@ async function drainPartition(dir, url, apiKey, stillHeld, post) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
       }, stillHeld)
       if (!response.ok) {
+        await response.body?.cancel()
         if ([400,409,413,422].includes(response.status)) await reject()
         if ([401,403,404,429].includes(response.status) || response.status >= 500) break
         continue

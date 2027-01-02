@@ -513,7 +513,10 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         {
             return "missing-counters";
         }
-        if (m.Context == null && c.Vendor.Equals("OpenAI", StringComparison.OrdinalIgnoreCase))
+        if (
+            m.Context == null
+            && (c.Service == "gemini-developer-api" || c.Vendor.Equals("OpenAI", StringComparison.OrdinalIgnoreCase))
+        )
         {
             return "unknown-context-band";
         }

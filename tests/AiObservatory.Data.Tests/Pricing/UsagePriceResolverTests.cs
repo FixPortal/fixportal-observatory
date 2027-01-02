@@ -1184,6 +1184,20 @@ public sealed class UsagePriceResolverTests : IAsyncLifetime
             .BeNull();
     }
 
+    [Fact]
+    public async Task ReviewAdmissionCannotUseBandedCatalogFirstSeenAfterCall()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await InstallClaudeHistory();
+        var usage = ClaudeContextFixture.Event(ClaudeContextFixture.Raw(ClaudeContextFixture.Upper));
+        usage.CostBasis = CostBasis.ListPriceEstimate;
+        usage.OccurredAt = Instant.FromUtc(2026, 9, 20, 0, 0);
+        var resolver = Resolver();
+        var cache = new Dictionary<string, List<PricingSnapshot>>();
+        (await resolver.ResolveWithEvidenceAsync(usage, cache, ct)).Should().NotBeNull();
+        (await resolver.ResolveWithEvidenceAsync(usage, cache, ct, observedByCallDate: true)).Should().BeNull();
+    }
+
     private async Task<(PricingSnapshot Retained, PricingSnapshot Current)> InstallClaudeHistory(
         bool legacyOnly = false
     )

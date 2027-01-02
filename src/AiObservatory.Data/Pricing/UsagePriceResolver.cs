@@ -91,6 +91,7 @@ public sealed class UsagePriceResolver
         // catalog. Recomputing this requirement from each old snapshot would reopen flat rates.
         var allowHistoricalFlatClaim = await AllowsHistoricalClaudeFlatQuoteAsync(
             usage,
+            observedByCallDate,
             snapshotsBySourceId,
             cancellationToken
         );
@@ -139,6 +140,7 @@ public sealed class UsagePriceResolver
 
     private async Task<bool> AllowsHistoricalClaudeFlatQuoteAsync(
         UsageEvent usage,
+        bool observedByCallDate,
         Dictionary<string, List<PricingSnapshot>>? snapshotsBySourceId,
         CancellationToken cancellationToken
     )
@@ -151,6 +153,24 @@ public sealed class UsagePriceResolver
         if (PricingEvidence.ClaudePromptContext(usage, evidence.RootElement) is null)
         {
             return false;
+        }
+        // For dated review evidence use the latest observation then known,
+        // even if a different catalog has since become active.
+        if (observedByCallDate)
+        {
+            var observed = await _store.ObservedSnapshotsAsync(
+                PricingSourceIds.Claude,
+                usage.OccurredAt.InUtc().Date,
+                snapshotsBySourceId,
+                cancellationToken
+            );
+            return observed.FirstOrDefault() is { Provider: Provider.Anthropic } latest
+                && PricingEvidence.AllowsHistoricalClaudeFlatQuote(
+                    usage,
+                    evidence.RootElement,
+                    ParsedAnthropicCatalog(latest),
+                    usage.OccurredAt.InUtc().Date
+                );
         }
         // Date coverage may exclude the active catalog from the candidate list. Only that
         // active catalog, never an arbitrary retained snapshot, may establish the later band.

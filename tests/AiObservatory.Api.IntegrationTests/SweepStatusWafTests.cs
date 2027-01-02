@@ -53,9 +53,19 @@ public class SweepStatusWafTests(AiObservatoryApiFactory factory) : IClassFixtur
         var db = scope.ServiceProvider.GetRequiredService<AiObservatoryDbContext>();
         foreach (var count in new[] { 2, 0 })
         {
-            (await client.PostAsJsonAsync(Route, body with { reviewHeld = count }, ct))
-                .StatusCode.Should()
-                .Be(HttpStatusCode.NoContent);
+            var heldFiles = count == 0 ? 2 : 0;
+            var report = new
+            {
+                body.machine,
+                body.unplaced,
+                reviewHeld = count,
+                heldFiles,
+            };
+            (await client.PostAsJsonAsync(Route, report, ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            var placement = await db
+                .SourceSyncStates.AsNoTracking()
+                .SingleAsync(s => s.SourceId == "sweep-placement@review-box", ct);
+            placement.IsAvailable.Should().Be(heldFiles == 0);
             (await client.PostAsJsonAsync(Route, new { body.machine, body.unplaced }, ct))
                 .StatusCode.Should()
                 .Be(HttpStatusCode.NoContent);
