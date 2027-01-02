@@ -166,7 +166,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
                     .SetProperty(r => r.ReviewDurationMs, run.ReviewDurationMs)
                     .SetProperty(
                         r => r.CostPerAcceptedFinding,
-                        r => r.IssuesAccepted > 0 ? run.CostUsd / r.IssuesAccepted : (decimal?)null
+                        r => r.IssuesAccepted > 0 ? run.CostUsd / r.IssuesAccepted : null
                     ),
             ct
         );
