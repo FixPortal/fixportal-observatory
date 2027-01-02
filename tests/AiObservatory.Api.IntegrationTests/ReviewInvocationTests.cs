@@ -98,6 +98,22 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         before.GetProperty("calls").GetArrayLength().Should().Be(0);
         (await client.DeleteAsync($"/api/adversarial-review/runs/{run}", ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.PostAsJsonAsync(Route, measured, ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (
+            await client.PostAsJsonAsync(
+                "/api/adversarial-review/runs",
+                new
+                {
+                    eventType = "review",
+                    runId = run,
+                    reviewer = "anthropic",
+                    model = "example",
+                    role = "reviewer",
+                },
+                ct
+            )
+        )
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Conflict);
     }
 
     [Fact]
@@ -142,31 +158,55 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             .Be(JsonValueKind.Null);
         var at = Instant.FromUtc(2026, 11, 30, 0, 0);
         const string url = "https://platform.claude.com/docs/en/about-claude/pricing.md";
-        var json = PricingCatalogJson.Serialize(
-            new AnthropicPriceCatalog(
-                "USD",
-                url,
-                at,
-                [
-                    new AnthropicPriceEntry(
-                        "synthetic-price",
-                        ["synthetic-price"],
-                        at.InUtc().Date,
-                        false,
-                        1m,
-                        5m,
-                        0.1m,
-                        1.25m,
-                        2m,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null
-                    ),
-                ]
+        AnthropicPriceEntry Banded(string band, decimal price) =>
+            new(
+                "claude-haiku-5-5",
+                ["claude-haiku-5-5"],
+                at.InUtc().Date,
+                false,
+                price,
+                5m,
+                0.1m,
+                1.25m,
+                2m,
+                null,
+                null,
+                null,
+                null,
+                null
             )
-        );
+            {
+                Context = band,
+            };
+        string Catalog(Instant fetched, decimal writePrice) =>
+            PricingCatalogJson.Serialize(
+                new AnthropicPriceCatalog(
+                    "USD",
+                    url,
+                    fetched,
+                    [
+                        Banded("prompt_le_100000", 1m),
+                        Banded("prompt_gt_100000", 2m),
+                        new AnthropicPriceEntry(
+                            "synthetic-price",
+                            ["synthetic-price"],
+                            at.InUtc().Date,
+                            false,
+                            1m,
+                            5m,
+                            0.1m,
+                            writePrice,
+                            2m,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        ),
+                    ]
+                )
+            );
+        var json = Catalog(at, 1.25m);
         await scope
             .ServiceProvider.GetRequiredService<PricingSnapshotStore>()
             .ActivateAsync(
@@ -186,6 +226,78 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         after.GetProperty("subscriptionCalls").GetInt32().Should().Be(1);
         after.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
         (await db.UsageEvents.CountAsync(ct)).Should().Be(before);
+
+        var banded = call with
+        {
+            runId = run + "-banded",
+            invocationId = Guid.NewGuid(),
+            models = [call.models[0] with { model = "claude-haiku-5-5" }],
+        };
+        var bandQuery = $"{Route}?runId={banded.runId}&from=2026-12-01&until=2027-01-01";
+        (await client.PostAsJsonAsync(Route, banded, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
+            .GetProperty("knownUsd")
+            .ValueKind.Should()
+            .Be(JsonValueKind.Null);
+        var qualified = new
+        {
+            banded.runId,
+            banded.invocationId,
+            banded.funding,
+            banded.phase,
+            banded.vendor,
+            banded.role,
+            banded.actor,
+            banded.billedUsd,
+            banded.status,
+            banded.occurredAt,
+            models = new[]
+            {
+                new
+                {
+                    model = "claude-haiku-5-5",
+                    input = 2,
+                    output = 3,
+                    read = 4,
+                    write = 5,
+                    write1h = 1,
+                    context = "prompt_le_100000",
+                },
+            },
+        };
+        (await client.PostAsJsonAsync(Route, qualified, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
+            .GetProperty("knownUsd")
+            .GetDecimal()
+            .Should()
+            .Be(0.0000244m);
+
+        // A backdated replacement seen after the call cannot evict the then-known quote.
+        var later = at + Duration.FromDays(10);
+        var revised = Catalog(later, 1.50m);
+        await scope
+            .ServiceProvider.GetRequiredService<PricingSnapshotStore>()
+            .ActivateAsync(
+                new PricingSnapshotCandidate(
+                    Provider.Anthropic,
+                    PricingSourceIds.Claude,
+                    later,
+                    url,
+                    PricingSnapshotCandidate.ComputeContentHash("updated", revised),
+                    "updated",
+                    revised
+                ),
+                ct
+            );
+        var retained = await client.GetFromJsonAsync<JsonElement>(query, ct);
+        retained.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
+        retained
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("snapshotId")
+            .ToString()
+            .Should()
+            .Be(after.GetProperty("calls")[0].GetProperty("models")[0].GetProperty("snapshotId").ToString());
 
         // A missing second rate must leave a visible partial result. A failed
         // attempt can have billed tokens even if the review never completed.
@@ -259,6 +371,8 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             [],
             Chunk: "C1",
             PlanId: Guid.NewGuid(),
+            ExpectedRoles: ["judge", "auditor", "verifier"],
+            ExpectedRunRoles: ["synthesizer"],
             PlanSize: 4
         );
         var skip = plan with { InvocationId = Guid.NewGuid(), Phase = "cross", Status = "skipped" };
@@ -283,6 +397,26 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         var report = await client.GetFromJsonAsync<JsonElement>(query, ct);
         report.GetProperty("chunkGaps")[0].GetProperty("observed").GetInt32().Should().Be(1);
         report.GetProperty("missingParticipants").GetArrayLength().Should().Be(0);
+        report.GetProperty("roleGaps").GetArrayLength().Should().Be(4);
+        foreach (var role in new[] { "judge", "auditor", "verifier", "synthesizer" })
+        {
+            var host = skip with
+            {
+                InvocationId = Guid.NewGuid(),
+                PlanId = Guid.NewGuid(),
+                PlanSize = 1,
+                Role = role,
+                Vendor = "other",
+                Chunk = role == "synthesizer" ? null : "C1",
+                ExpectedRoles = null,
+                ExpectedRunRoles = null,
+                Status = role == "judge" ? "completed" : "skipped",
+            };
+            (await client.PostAsJsonAsync(Route, host, ct)).IsSuccessStatusCode.Should().BeTrue();
+        }
+        var selected = await client.GetFromJsonAsync<JsonElement>(query + "&vendor=anthropic", ct);
+        selected.GetProperty("roleGaps").GetArrayLength().Should().Be(0);
+        selected.GetProperty("calls").GetArrayLength().Should().Be(1);
         var counts = report.GetProperty("activity");
         counts.GetProperty("declared").GetInt32().Should().Be(4);
         counts.GetProperty("absent").GetInt32().Should().Be(1);
@@ -313,13 +447,28 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             EvidenceKey: Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
             Reason: "partial-messages"
         );
-        var final = first with { Models = [line with { Output = 5 }], Status = "completed", Reason = null };
+        var final = first with
+        {
+            Models = [line with { Model = "corrected", Input = 0, Output = 5 }],
+            Status = "completed",
+            Reason = null,
+            Vendor = "Anthropic",
+        };
         var sends = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.PostAsJsonAsync(Route, first, ct)));
         sends.Should().OnlyContain(x => x.IsSuccessStatusCode);
         (await client.PostAsJsonAsync(Route, first with { Models = [line with { Output = 1 }] }, ct))
             .StatusCode.Should()
             .Be(HttpStatusCode.Conflict);
+        (await client.PostAsJsonAsync(Route, final with { EvidenceKey = null }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Conflict);
+        (await client.PostAsJsonAsync(Route, final with { Models = [] }, ct))
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Conflict);
         (await client.PostAsJsonAsync(Route, final, ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await client.PostAsJsonAsync(Route, first with { Models = [line with { Output = 4 }] }, ct))
+            .IsSuccessStatusCode.Should()
+            .BeTrue();
         (await client.PostAsJsonAsync(Route, first, ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.PostAsJsonAsync(Route, final with { Models = [line] }, ct))
             .StatusCode.Should()

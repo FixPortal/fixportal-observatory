@@ -50,7 +50,8 @@ public sealed class UsagePriceResolver
     internal async Task<ResolvedPriceApplication?> ResolveWithEvidenceAsync(
         UsageEvent usage,
         Dictionary<string, List<PricingSnapshot>>? snapshotsBySourceId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool observedByCallDate = false
     )
     {
         ArgumentNullException.ThrowIfNull(usage);
@@ -74,7 +75,12 @@ public sealed class UsagePriceResolver
             return null;
         }
 
-        var snapshots = await _store.GetCoveringSnapshotsAsync(usage, snapshotsBySourceId, cancellationToken);
+        var snapshots = await _store.GetCoveringSnapshotsAsync(
+            usage,
+            snapshotsBySourceId,
+            cancellationToken,
+            observedByCallDate
+        );
         if (snapshots.Count == 0)
         {
             WarnOnce(usage, "catalog");

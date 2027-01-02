@@ -6,32 +6,30 @@ import { Button } from '../design/Button'
 const usd = (n: number | null) =>
   n == null ? 'Unknown' : n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toFixed(2)
 
-function PricingHealth({ sources }: { readonly sources: Set<string> }) {
-  const statuses = useQuery({ queryKey: ['source-statuses'], queryFn: getSourceStatuses })
-  if (statuses.isError) return <p role="alert">Pricing refresh status unavailable.</p>
-  const degraded =
-    statuses.data?.filter((s) => sources.has(s.sourceId) && s.status !== 'fresh') ?? []
-  if (!degraded.length) return null
-  return (
-    <p role="alert">
-      Check pricing refresh. {degraded.map((s) => s.sourceId + ' · ' + s.status).join(', ')}.
-      Retained rates may still apply.
-    </p>
-  )
-}
-
 function Coverage({ data }: { readonly data: ReviewCostReport }) {
+  const statuses = useQuery({
+    queryKey: ['source-statuses'],
+    queryFn: getSourceStatuses,
+    refetchOnMount: 'always',
+  })
+  const delivery =
+    statuses.data?.filter(
+      (s) => s.sourceId.startsWith('review-delivery@') && (s.status !== 'fresh' || s.heldFiles),
+    ) ?? []
   const a = data.activity
   if (!a) return <p>Expected activity unknown.</p>
   const gaps =
+    (data.roleGaps?.length ?? 0) +
     a.pending +
     a.absent +
     a.inProgress +
     data.unknownCalls +
     data.partialCalls +
     (data.missingParticipants?.length ?? 0)
-  let label = 'All declared activities accounted for in this window'
-  if (!a.declared || a.unplanned) label = 'Expected activity only partly known'
+  let label = 'Declared roles covered in this window'
+  const uncertainDelivery = delivery.length > 0 || !statuses.isSuccess
+  if (!a.declared || a.unplanned || !a.roleExpectations || uncertainDelivery)
+    label = 'Expected activity only partly known'
   if (gaps || a.problemGroups.length || data.chunkGaps?.length) label = 'Incomplete accounting'
   const missingRates = new Set(
     data.calls.flatMap((c) =>
@@ -43,6 +41,8 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
   const sources = new Set(
     data.calls.flatMap((c) => c.models.flatMap((m) => (m.sourceId ? [m.sourceId] : []))),
   )
+  const degraded =
+    statuses.data?.filter((s) => sources.has(s.sourceId) && s.status !== 'fresh') ?? []
   return (
     <>
       <p>
@@ -52,7 +52,7 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
       </p>
       <p>
         Complete usage counters for {a.measured} of {data.calls.length} recorded calls. Plans cover
-        declared activities only.
+        declared activities only. A role match cannot verify the number of calls.
       </p>
       {data.chunkGaps?.map((c) => (
         <p key={JSON.stringify(c)}>
@@ -60,7 +60,43 @@ function Coverage({ data }: { readonly data: ReviewCostReport }) {
           chunks in this window.
         </p>
       ))}
-      {!!sources.size && <PricingHealth sources={sources} />}
+      {!!data.roleGaps?.length && (
+        <details>
+          <summary>
+            {data.roleGaps.length} expected roles without a call or explicit skip across vendors
+          </summary>
+          <ul>
+            {data.roleGaps.map((g) => (
+              <li key={JSON.stringify(g)}>
+                {g.runId} · {g.chunk ?? 'whole run'} · {g.role}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {statuses.isError && <p role="alert">Pricing and review delivery status unavailable.</p>}
+      {delivery.map((s) => (
+        <p role="alert" key={s.sourceId}>
+          {s.sourceId} · {s.status} · {s.heldFiles ?? 'Unknown'} pending or quarantined files across
+          all dates and runs.
+        </p>
+      ))}
+      {!!degraded.length && (
+        <p role="alert">
+          Check pricing refresh.{' '}
+          {degraded
+            .map(
+              (s) =>
+                s.sourceId +
+                ' · ' +
+                s.status +
+                ' · consecutive failures ' +
+                String(s.consecutiveFailureCount),
+            )
+            .join(', ')}
+          . Retained rates may still apply.
+        </p>
+      )}
       {!!missingRates.size && (
         <p role="alert">Missing applicable pricing for {[...missingRates].join(', ')}.</p>
       )}
@@ -102,6 +138,7 @@ function CallResults({ data }: { readonly data: ReviewCostReport }) {
       </p>
       <p className="panel-note">
         Standard global token prices at call time. Coverage outside these records is unverified.
+        Subscription identifies the reported access route. Overage and credit use may be unknown.
         Billed amounts and estimates are separate comparisons.
       </p>
       <details>

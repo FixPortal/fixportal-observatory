@@ -379,7 +379,8 @@ function RunsList({ groups, isLoading, isError }: RunsListProps) {
               <div className="adv-run__actions">
                 {confirmDeleteRunId === group.runId ? (
                   <span>
-                    Remove this sweep and every participant's numbers?{' '}
+                    Remove this sweep and every participant's numbers? This permanently deletes the
+                    cost evidence and blocks future submissions for this run ID.{' '}
                     <Button
                       variant="danger"
                       onClick={() => {

@@ -69,6 +69,8 @@ internal static class ReviewInvocationEndpoints
         && (c.Chunk == null || Label(c.Chunk))
         && (c.EvidenceKey == null || c.EvidenceKey.Length == 64 && c.EvidenceKey.All(char.IsAsciiHexDigitLower))
         && c.Funding is "subscription" or "api" or "unknown"
+        && ValidRoles(c.ExpectedRoles)
+        && ValidRoles(c.ExpectedRunRoles)
         && ValidPlan(c)
         && c.Status is "completed" or "failed" or "incomplete" or "recovered" or "planned" or "skipped"
         && c.Reason
@@ -85,6 +87,10 @@ internal static class ReviewInvocationEndpoints
         && Money(c.HeuristicUsd)
         && c.Models is { Length: <= 32 }
         && c.Models.All(ValidLine)
+        && (
+            c.Vendor.Equals("anthropic", StringComparison.OrdinalIgnoreCase)
+            || c.Models.All(m => m.Context is null or "long" or "short")
+        )
         && c.Models.Select(m => m.Model).Distinct(StringComparer.OrdinalIgnoreCase).Count() == c.Models.Length;
 
     // A reservation or explicit skip never contributes money or counts as a call.
@@ -112,10 +118,12 @@ internal static class ReviewInvocationEndpoints
 
     private static bool Count(long? value) => value is null or >= 0 and <= 1000000000000L;
 
+    private static bool ValidRoles(string[]? roles) => roles == null || roles.Length <= 32 && roles.All(Label);
+
     private static bool ValidLine(ReviewModelUsage m) =>
         m != null
         && Label(m.Model)
-        && m.Context is null or "long" or "short"
+        && m.Context is null or "long" or "short" or "prompt_le_100000" or "prompt_gt_100000"
         && Count(m.Input)
         && Count(m.Output)
         && Count(m.Read)

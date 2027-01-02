@@ -142,12 +142,25 @@ attempts together before starting workers. Use another group for dynamically
 created work. A size of one is valid for an individual retry or follow-up.
 Keep the identifiers on every revision, including the final call.
 
+Declare host work before starting workers. Carry optional immutable
+`expectedRoles` (same chunk) and `expectedRunRoles` (null chunk) arrays on
+each primary record. Each array takes up to 32 role labels. GET returns
+`roleGaps` for roles without a call or explicit skip. The check spans all
+vendors in the selected runs and UTC window, including when costs are
+filtered by vendor. One call covers only the role check. Reserve each
+known invocation separately so repeated verification can be counted.
+A login can identify a subscription route without proving which credits
+or overage funded an individual request.
+
 1. POST `planned` with reservation time, an empty model array and no money.
 2. Either POST `skipped` or advance the same UUID to `incomplete` with its
    actual UTC start. Only the transition out of planned may move that time.
 3. Optionally checkpoint incomplete calls using `partial-messages` and a
    stable evidence key. Keep one cumulative vector per model. Counters may
-   increase for that session. The report uses only the newest revision.
+   increase for that session. A complete, reason-free terminal vector for
+   that same key supersedes provisional sums even if counters fell or a
+   model changed. A late checkpoint cannot replace the terminal. The report
+   uses only the newest revision.
 4. Submit the completed or failed call. Measured terminal counters cannot
    be overwritten. Missing dimensions can be filled without changing
    previously measured values. A conflict returns 409 for investigation.
@@ -162,7 +175,13 @@ and no amount. A call with no price leaves a gap even if its bill was zero.
 
 The report includes catalog identity, content hash, rule version, pricing
 date and rate key for each resolved line. An active catalog first observed
-after the call date is excluded from this comparison. The dashboard surfaces
+after the call date is excluded before selecting among retained catalogs.
+After a refresh outage, check source health and repeat the calculation.
+Later rates alone cannot establish historical coverage. A context-banded
+Anthropic model needs a per-message `prompt_le_100000` or `prompt_gt_100000`
+claim on the model line. Use only deduplicated prompts in one band,
+including cache reads and writes, with totals matching the terminal.
+Leave the band absent for mixed or missing evidence. The dashboard surfaces
 missing rates and joins the existing source status and refresh warnings.
 Save a report with its evidence when comparing valuations over time. Repricing
 can change the current quote without changing historical counters.
@@ -186,3 +205,17 @@ update during the POST remains in a separate file. Failed claims stay local
 for retry. Inspect held records, restore connectivity or credentials and
 resolve permanent conflicts before replay. Never edit evidence to bypass
 a conflict. Keep recovered data out of the automatic delivery directory.
+
+Invalid records and HTTP 400, 409, 413 or 422 responses advance the claim
+through `.sending1` and `.sending2`. The third rejection preserves it as
+`<id>.<uuid>.held` so a newer result can proceed. Network and authentication
+errors remain retryable. The sweep reports the remaining file count as
+`reviewHeld` on the sweep-status request. See `review-delivery@<machine>`
+in source health. The count covers all dates and includes quarantined files,
+so it cannot be added to missing calls. Inspect the original local journal,
+compare the server revision and archive resolved holds outside the queue.
+Re-submit verified missing evidence with its original ID.
+
+Run deletion is final. The server rejects both participant and invocation
+replays for a deleted ID with HTTP 409. Preserve any required audit export
+before deleting. Archive remaining queue files for that ID locally.

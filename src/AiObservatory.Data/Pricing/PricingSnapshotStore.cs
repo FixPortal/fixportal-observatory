@@ -185,7 +185,8 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
     internal async Task<IReadOnlyList<PricingSnapshot>> GetCoveringSnapshotsAsync(
         UsageEvent usage,
         Dictionary<string, List<PricingSnapshot>>? snapshotsBySourceId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool observedByCallDate = false
     )
     {
         var sourceId = GetSourceId(usage);
@@ -204,6 +205,10 @@ public sealed class PricingSnapshotStore(AiObservatoryDbContext db)
 
         var snapshots = await GetSnapshotsAsync(sourceId, snapshotsBySourceId, cancellationToken);
         var usageDate = usage.OccurredAt.InUtc().Date;
+        if (observedByCallDate)
+        {
+            snapshots = snapshots.Where(s => s.RetrievedAt.InUtc().Date <= usageDate).ToList();
+        }
         return CoveringSnapshots(snapshots, usageDate);
     }
 

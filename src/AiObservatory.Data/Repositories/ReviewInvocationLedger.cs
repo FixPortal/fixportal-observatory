@@ -46,7 +46,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             var previous = Read(prior);
             // A delayed reservation or start can arrive after its result. Acknowledge
             // only an empty predecessor whose forward transition would be valid.
-            if (IsDelayedStart(call, previous))
+            if (IsDelayedPredecessor(call, previous))
             {
                 return prior.Revision;
             }
@@ -74,18 +74,43 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
 
     private static ReviewCall Read(ReviewInvocation row) => JsonSerializer.Deserialize<ReviewCall>(row.Payload, Json)!;
 
+    private static bool IsDelayedPredecessor(ReviewCall call, ReviewCall previous) =>
+        IsDelayedStart(call, previous) || IsSupersededCheckpoint(call, previous);
+
     private static bool IsDelayedStart(ReviewCall call, ReviewCall previous) =>
         call.Status is "planned" or "incomplete"
         && call.Models.Length == 0
         && call.Status != previous.Status
         && CanUpgrade(call, previous);
 
-    // Append an enrichment only. Replacing measured counters needs human resolution.
+    // A terminal vector is authoritative over a provisional message sum for the
+    // same session, even after compaction or a model correction. Both revisions
+    // remain auditable. Never discard a terminal or a distinct monetary claim.
+    private static bool IsTerminalFor(ReviewCall checkpoint, ReviewCall result) =>
+        checkpoint is { Status: "incomplete", Reason: "partial-messages", EvidenceKey: not null }
+        && checkpoint.EvidenceKey == result.EvidenceKey
+        && result.Status is "completed" or "failed"
+        && result.Reason == null
+        && result.Models.Length > 0
+        && result.Models.All(m =>
+            m.Input.HasValue
+            && m.Output.HasValue
+            && m.Read.HasValue
+            && m.Write.HasValue
+            && (m.Write == 0 || m.HourlyWrites.HasValue)
+        );
+
+    private static bool IsSupersededCheckpoint(ReviewCall call, ReviewCall previous) =>
+        IsTerminalFor(call, previous) && CanUpgrade(call, previous);
+
+    // All other replacements must preserve measured evidence.
     private static bool CanUpgrade(ReviewCall old, ReviewCall next) =>
         old.Producer == next.Producer
         && old.RunId == next.RunId
         && old.PlanId == next.PlanId
         && old.PlanSize == next.PlanSize
+        && (old.ExpectedRoles ?? []).SequenceEqual(next.ExpectedRoles ?? [])
+        && (old.ExpectedRunRoles ?? []).SequenceEqual(next.ExpectedRunRoles ?? [])
         && (
             old.OccurredAt == next.OccurredAt
             || old.Status == "planned" && next.Status != "planned" && next.OccurredAt >= old.OccurredAt
@@ -94,7 +119,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         && old.Actor == next.Actor
         && old.Phase == next.Phase
         && old.Chunk == next.Chunk
-        && old.Vendor == next.Vendor
+        && old.Vendor.Equals(next.Vendor, StringComparison.OrdinalIgnoreCase)
         && (old.Funding == "unknown" || old.Funding == next.Funding)
         && (
             old.Status == next.Status
@@ -110,7 +135,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
 
     private static bool PreservesCounters(ReviewCall old, ReviewCall next)
     {
-        if (old.Models.Length == 0)
+        if (old.Models.Length == 0 || IsTerminalFor(old, next))
         {
             return true;
         }
@@ -153,15 +178,16 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         CancellationToken ct
     )
     {
-        var rows = await db
+        var query = db
             .ReviewInvocations.AsNoTracking()
             .Where(r =>
                 (runId == null || r.RunId == runId)
-                && (vendor == null || r.Vendor == vendor)
                 && r.OccurredAt >= from
                 && r.OccurredAt < until
                 && !db.ReviewInvocations.Any(x => x.InvocationId == r.InvocationId && x.Revision > r.Revision)
-            )
+            );
+        var rows = await query
+            .Where(r => vendor == null || r.Vendor == vendor)
             .OrderBy(r => r.OccurredAt)
             .ThenBy(r => r.InvocationId)
             .ToListAsync(ct);
@@ -185,6 +211,13 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             })
             .ToListAsync(ct);
         var all = rows.Select(r => (Row: r, Call: Read(r))).ToList();
+        // Host roles may run on another vendor. Only widen the coverage check,
+        // never the monetary selection. Include runs with only legacy outcomes.
+        var runIds = all.Select(x => x.Row.RunId).Concat(legacy.Select(x => x.RunId)).Distinct().ToArray();
+        var coverage =
+            vendor == null
+                ? all.Select(x => x.Call).ToList()
+                : (await query.Where(r => runIds.Contains(r.RunId)).ToListAsync(ct)).Select(Read).ToList();
         var current = all.Where(x => x.Call.Status is not ("planned" or "skipped")).ToList();
         var observed = current.Select(r => (r.Row.RunId, r.Row.Vendor, r.Call.Role)).ToHashSet();
         var missingParticipants = legacy.Where(r => !observed.Contains((r.RunId, r.Reviewer, r.Role))).ToList();
@@ -215,6 +248,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         var subscriptions = amounts.Where(x => x.Funding == "subscription").ToList();
         return new
         {
+            roleGaps = MissingRoles(coverage),
             activity = Activity(all.Select(x => x.Call).ToList()),
             participantRows = legacy.Count,
             missingParticipants,
@@ -228,6 +262,27 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             partialCalls = amounts.Count(x => x.Partial),
             calls,
         };
+    }
+
+    private static object MissingRoles(List<ReviewCall> calls)
+    {
+        // A role expectation is a lower bound, never a synthetic billable call.
+        var observed = calls.Where(c => c.Status != "planned").Select(c => (c.RunId, c.Chunk, c.Role)).ToHashSet();
+        return calls
+            .SelectMany(c =>
+                (c.ExpectedRoles ?? [])
+                    .Select(role => (c.RunId, c.Chunk, Role: role))
+                    .Concat((c.ExpectedRunRoles ?? []).Select(role => (c.RunId, Chunk: (string?)null, Role: role)))
+            )
+            .Distinct()
+            .Where(slot => !observed.Contains(slot))
+            .Select(slot => new
+            {
+                slot.RunId,
+                slot.Chunk,
+                slot.Role,
+            })
+            .ToList();
     }
 
     // Scope is the selected window. An absent slot may have fallen outside it.
@@ -266,6 +321,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             });
         return new
         {
+            roleExpectations = records.Any(c => c.ExpectedRoles?.Length > 0 || c.ExpectedRunRoles?.Length > 0),
             declared = groups.Sum(g => (long)g.Expected),
             absent = groups.Sum(g => Math.Max(0L, (long)g.Expected - g.Received)),
             pending = records.Count(c => c.Status == "planned"),
@@ -394,7 +450,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         return m.Write > 0 && m.HourlyWrites == null ? "unknown-write-duration" : "no-applicable-rate";
     }
 
-    private Task<ResolvedPriceApplication?> QuoteAsync(
+    private async Task<ResolvedPriceApplication?> QuoteAsync(
         ReviewCall c,
         ReviewModelUsage m,
         Dictionary<string, List<PricingSnapshot>> snapshots,
@@ -412,7 +468,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             || m.Write > 0 && m.HourlyWrites == null
         )
         {
-            return Task.FromResult<ResolvedPriceApplication?>(null);
+            return null;
         }
 
         // The comparison is a standard global token quote. No inference of actual billing,
@@ -438,6 +494,10 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                     batch = false,
                     long_context = m.Context == null ? (bool?)null : m.Context == "long",
                     context = m.Context,
+                    claude_prompt_context_version = m.Context is "prompt_le_100000" or "prompt_gt_100000" ? "1" : null,
+                    claude_prompt_context_basis = m.Context is "prompt_le_100000" or "prompt_gt_100000"
+                        ? "deduplicated_message_group"
+                        : null,
                     region = "global",
                     service_tier = "standard",
                     speed = "standard",
@@ -451,6 +511,8 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                 Json
             ),
         };
-        return prices.ResolveWithEvidenceAsync(usage, snapshots, ct);
+        var eligible = await prices.ResolveWithEvidenceAsync(usage, snapshots, ct, observedByCallDate: true);
+        // Preserve the postdated diagnostic. DescribeAsync rejects any such quote.
+        return eligible ?? await prices.ResolveWithEvidenceAsync(usage, snapshots, ct);
     }
 }

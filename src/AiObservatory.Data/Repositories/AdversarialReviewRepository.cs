@@ -6,6 +6,8 @@ using Npgsql;
 
 namespace AiObservatory.Data.Repositories;
 
+public sealed class DeletedReviewException() : InvalidOperationException("This review was permanently deleted.");
+
 public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversarialReviewRepository
 {
     // Upsert keyed on the (RunId, Reviewer, Role) unique index. A re-emit for an
@@ -18,6 +20,28 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     {
         ArgumentNullException.ThrowIfNull(run);
 
+        // Shared writer lock allows concurrent upserts but excludes a deletion
+        // from the tombstone check through commit. Respect caller-owned transactions.
+        await using var tx =
+            ctx.Database.CurrentTransaction == null ? await ctx.Database.BeginTransactionAsync(ct) : null;
+        await ctx.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock_shared(hashtext('adversarial-review-findings'))",
+            ct
+        );
+        if (await ctx.DeletedReviews.AnyAsync(r => r.RunId == run.RunId, ct))
+        {
+            throw new DeletedReviewException();
+        }
+        var result = await UpsertAsync(run, ct);
+        if (tx != null)
+        {
+            await tx.CommitAsync(ct);
+        }
+        return result;
+    }
+
+    private async Task<(Guid Id, bool Existed)> UpsertAsync(AdversarialReviewRun run, CancellationToken ct)
+    {
         var existingId = await ctx
             .AdversarialReviewRuns.AsNoTracking()
             .Where(r => r.RunId == run.RunId && r.Reviewer == run.Reviewer && r.Role == run.Role)

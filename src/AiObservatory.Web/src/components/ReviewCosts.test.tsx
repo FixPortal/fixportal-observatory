@@ -6,7 +6,10 @@ import { ReviewCosts } from './ReviewCosts'
 
 vi.mock('../api/client', () => ({
   getReviewCosts: vi.fn(),
-  getSourceStatuses: vi.fn().mockResolvedValue([{ sourceId: 'demo', status: 'failing' }]),
+  getSourceStatuses: vi.fn().mockResolvedValue([
+    { sourceId: 'demo', status: 'failing', consecutiveFailureCount: 3 },
+    { sourceId: 'review-delivery@host', status: 'unavailable', heldFiles: 2 },
+  ]),
 }))
 
 function calculate() {
@@ -31,6 +34,7 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
     knownUsd: null,
     unknownCalls: 1,
     partialCalls: 0,
+    roleGaps: [{ runId: 'r', chunk: 'C1', role: 'judge' }],
     activity: {
       declared: 3,
       absent: 1,
@@ -98,6 +102,10 @@ test('a zero bill and positive estimate cannot fill in a missing API quote', asy
   expect(screen.getByText('Incomplete accounting')).toBeVisible()
   expect(screen.getByText(/Missing applicable pricing/)).toHaveTextContent('example / future')
   expect(await screen.findByText(/Check pricing refresh/)).toHaveTextContent('demo · failing')
+  expect(screen.getByText(/Check pricing refresh/)).toHaveTextContent('consecutive failures 3')
+  expect(screen.getByText(/review-delivery@host/)).toHaveTextContent('2 pending or quarantined')
+  fireEvent.click(screen.getByText(/expected roles without/))
+  expect(screen.getByText(/C1 · judge/)).toBeVisible()
   fireEvent.click(screen.getByText('Activity gaps and skips'))
   expect(screen.getByText(/auditor \/ audit/)).toHaveTextContent('planned')
   expect(getReviewCosts).toHaveBeenCalledWith({
