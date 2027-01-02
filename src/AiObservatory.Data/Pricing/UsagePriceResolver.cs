@@ -208,6 +208,17 @@ public sealed class UsagePriceResolver
         );
     }
 
+    internal async Task<bool> RequiresDatedClaudeContextAsync(
+        UsageEvent usage,
+        Dictionary<string, List<PricingSnapshot>> snapshotsBySourceId,
+        CancellationToken ct
+    )
+    {
+        var covering = await _store.GetCoveringSnapshotsAsync(usage, snapshotsBySourceId, ct, observedByCallDate: true);
+        // A call missing its prompt band cannot carry a historical flat claim.
+        return RequiresClaudeContext(usage, covering, allowHistoricalFlatClaim: false);
+    }
+
     private static bool RequiresClaudeContext(
         UsageEvent usage,
         IReadOnlyList<PricingSnapshot> snapshots,

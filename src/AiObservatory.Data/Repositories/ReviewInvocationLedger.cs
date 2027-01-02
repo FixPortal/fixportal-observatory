@@ -422,7 +422,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         int priced = 0;
         foreach (var m in c.Models)
         {
-            var (quote, postdated) = await QuoteAsync(c, m, snapshots, ct);
+            var (quote, gap) = await QuoteAsync(c, m, snapshots, ct);
             // A later first observation is not evidence of the price on the call date.
             var catalog =
                 quote == null
@@ -451,7 +451,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                     quote?.PricingRuleVersion,
                     quote?.PricingDate,
                     quote?.RateKey,
-                    gap = quote == null ? Gap(c, m, postdated) : null,
+                    gap,
                 }
             );
         }
@@ -499,12 +499,8 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             : null;
     }
 
-    private static string Gap(ReviewCall c, ReviewModelUsage m, bool postdated)
+    private static string Gap(ReviewCall c, ReviewModelUsage m)
     {
-        if (postdated)
-        {
-            return "catalog-postdates-call";
-        }
         if (m.Input == null || m.Output == null || m.Read == null || m.Write == null)
         {
             return "missing-counters";
@@ -519,12 +515,38 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
         return m.Write > 0 && m.HourlyWrites == null ? "unknown-write-duration" : "no-applicable-rate";
     }
 
-    private async Task<(ResolvedPriceApplication? Quote, bool Postdated)> QuoteAsync(
+    private async Task<(ResolvedPriceApplication? Quote, string? Gap)> QuoteAsync(
         ReviewCall c,
         ReviewModelUsage m,
         Dictionary<string, List<PricingSnapshot>> snapshots,
         CancellationToken ct
     )
+    {
+        var usage = BuildUsage(c, m);
+        if (usage == null)
+        {
+            return (null, Gap(c, m));
+        }
+        var eligible = await prices.ResolveWithEvidenceAsync(usage, snapshots, ct, observedByCallDate: true);
+        if (eligible != null)
+        {
+            return (eligible, null);
+        }
+        if (
+            usage.Provider == Provider.Anthropic
+            && m.Context == null
+            && await prices.RequiresDatedClaudeContextAsync(usage, snapshots, ct)
+        )
+        {
+            return (null, "unknown-context-band");
+        }
+        // A later catalog can authorize a rate from an older snapshot. Even
+        // that older quote must stay diagnostic-only if dated admission failed.
+        var postdated = await prices.ResolveWithEvidenceAsync(usage, snapshots, ct) != null;
+        return (null, postdated ? "catalog-postdates-call" : Gap(c, m));
+    }
+
+    private static UsageEvent? BuildUsage(ReviewCall c, ReviewModelUsage m)
     {
         if (
             !Enum.TryParse<Provider>(c.Vendor, true, out var vendor)
@@ -538,12 +560,12 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
             || m.Write > 0 && m.HourlyWrites == null
         )
         {
-            return (null, false);
+            return null;
         }
 
         // The comparison is a standard global token quote. No inference of actual billing,
         // no prompt-band assertion from cumulative counters and no UsageEvents insert.
-        var usage = new UsageEvent
+        return new UsageEvent
         {
             Provider = vendor,
             Model = m.Model,
@@ -582,10 +604,5 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                 Json
             ),
         };
-        var eligible = await prices.ResolveWithEvidenceAsync(usage, snapshots, ct, observedByCallDate: true);
-        // A later catalog can authorize a rate from an older snapshot. Even
-        // that older quote must stay diagnostic-only if dated admission failed.
-        var postdated = eligible == null && await prices.ResolveWithEvidenceAsync(usage, snapshots, ct) != null;
-        return (eligible, postdated);
     }
 }
