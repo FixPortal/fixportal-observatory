@@ -224,10 +224,15 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         };
         var bandQuery = $"{Route}?runId={banded.RunId}&from=2026-12-01&until=2027-01-01";
         (await client.PostAsJsonAsync(Route, banded, ct)).IsSuccessStatusCode.Should().BeTrue();
-        (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
-            .GetProperty("knownUsd")
-            .ValueKind.Should()
-            .Be(JsonValueKind.Null);
+        var missingBand = await client.GetFromJsonAsync<JsonElement>(bandQuery, ct);
+        missingBand.GetProperty("knownUsd").ValueKind.Should().Be(JsonValueKind.Null);
+        missingBand
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("gap")
+            .GetString()
+            .Should()
+            .Be("unknown-context-band");
         var qualified = banded with { Models = [banded.Models[0] with { Context = "prompt_le_100000" }] };
         (await client.PostAsJsonAsync(Route, qualified, ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
@@ -253,6 +258,13 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         subset.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
         subset.GetProperty("partialCalls").GetInt32().Should().Be(1);
         subset.GetProperty("subscriptionGaps").GetInt32().Should().Be(1);
+        subset
+            .GetProperty("calls")[0]
+            .GetProperty("models")[1]
+            .GetProperty("gap")
+            .GetString()
+            .Should()
+            .Be("no-applicable-rate");
         subset
             .GetProperty("calls")[0]
             .GetProperty("models")[1]
