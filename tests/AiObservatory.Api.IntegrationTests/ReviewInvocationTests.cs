@@ -223,34 +223,31 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             Models = [call.Models[0] with { Model = "claude-haiku-5-5" }],
         };
         var bandQuery = $"{Route}?runId={banded.RunId}&from=2026-12-01&until=2027-01-01";
-        (await client.PostAsJsonAsync(Route, banded, ct)).IsSuccessStatusCode.Should().BeTrue();
-        var missingBand = await client.GetFromJsonAsync<JsonElement>(bandQuery, ct);
-        missingBand.GetProperty("knownUsd").ValueKind.Should().Be(JsonValueKind.Null);
-        missingBand
-            .GetProperty("calls")[0]
-            .GetProperty("models")[0]
-            .GetProperty("gap")
-            .GetString()
-            .Should()
-            .Be("unknown-context-band");
-        var generic = banded with
+        foreach (var context in new[] { null, "short", "long" })
         {
-            InvocationId = Guid.NewGuid(),
-            RunId = run + "-generic",
-            Models = [banded.Models[0] with { Context = "short" }],
-        };
-        (await client.PostAsJsonAsync(Route, generic, ct)).IsSuccessStatusCode.Should().BeTrue();
-        var unqualified = await client.GetFromJsonAsync<JsonElement>(
-            $"{Route}?runId={generic.RunId}&from=2026-12-01&until=2027-01-01",
-            ct
-        );
-        unqualified
-            .GetProperty("calls")[0]
-            .GetProperty("models")[0]
-            .GetProperty("gap")
-            .GetString()
-            .Should()
-            .Be("unknown-context-band");
+            var unqualified =
+                context == null
+                    ? banded
+                    : banded with
+                    {
+                        InvocationId = Guid.NewGuid(),
+                        RunId = run + "-" + context,
+                        Models = [banded.Models[0] with { Context = context }],
+                    };
+            (await client.PostAsJsonAsync(Route, unqualified, ct)).IsSuccessStatusCode.Should().BeTrue();
+            var missingBand = await client.GetFromJsonAsync<JsonElement>(
+                $"{Route}?runId={unqualified.RunId}&from=2026-12-01&until=2027-01-01",
+                ct
+            );
+            missingBand.GetProperty("knownUsd").ValueKind.Should().Be(JsonValueKind.Null);
+            missingBand
+                .GetProperty("calls")[0]
+                .GetProperty("models")[0]
+                .GetProperty("gap")
+                .GetString()
+                .Should()
+                .Be("unknown-context-band");
+        }
         var qualified = banded with { Models = [banded.Models[0] with { Context = "prompt_le_100000" }] };
         (await client.PostAsJsonAsync(Route, qualified, ct)).IsSuccessStatusCode.Should().BeTrue();
         (await client.GetFromJsonAsync<JsonElement>(bandQuery, ct))
