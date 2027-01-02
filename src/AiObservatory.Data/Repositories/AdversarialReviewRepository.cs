@@ -245,7 +245,15 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
             Reviewer = r.Reviewer,
             Model = r.Model,
             Role = r.Role,
-            Repo = r.Repo,
+            // A late participant may have omitted the name. Look beyond the date
+            // window for the run's binding without inferring one for legacy rows.
+            Repo =
+                r.ContractVersion == 2 && r.Repo == null
+                    ? ctx
+                        .AdversarialReviewRuns.Where(o => o.RunId == r.RunId && o.Repo != null)
+                        .Select(o => o.Repo)
+                        .FirstOrDefault()
+                    : r.Repo,
             Summary = r.Summary,
             InputTokens = r.InputTokens,
             OutputTokens = r.OutputTokens,
@@ -355,7 +363,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
         if (
             rows.Any(r =>
                 r.ContractVersion == 2 && contractVersion != 2
-                || repository != null && r.Repo != null && r.Repo != repository
+                || repository != null && !string.IsNullOrWhiteSpace(r.Repo) && r.Repo != repository
             )
         )
         {
@@ -363,11 +371,16 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
         }
         if (contractVersion == 2)
         {
-            if (rows.Where(r => r.Repo != null).Select(r => r.Repo).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            // Older clients could send an empty string when the repository was unknown.
+            var names = rows.Select(r => r.Repo)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (names.Count > 1)
             {
                 throw new ReviewContractConflictException();
             }
-            var boundRepo = repository ?? rows.Select(r => r.Repo).FirstOrDefault(name => name != null);
+            var boundRepo = repository ?? names.FirstOrDefault();
             await DeriveCountsAsync(rows, findings, boundRepo, ct);
         }
         else

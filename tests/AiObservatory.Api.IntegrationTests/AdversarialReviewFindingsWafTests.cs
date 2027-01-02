@@ -93,6 +93,7 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
     [Theory]
     [InlineData("example-app")]
     [InlineData(null)]
+    [InlineData("   ")]
     public async Task Versioned_detail_keeps_the_first_named_repository_across_competing_late_posts(string? repo)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -126,12 +127,21 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         var responses = await Task.WhenAll(Claim("vendor-a", "example-app"), Claim("vendor-b", "other-app"));
         responses.Select(r => r.StatusCode).Should().BeEquivalentTo([HttpStatusCode.Created, HttpStatusCode.Conflict]);
         var bound = responses[0].IsSuccessStatusCode ? "example-app" : "other-app";
-        if (repo != null)
+        if (!string.IsNullOrWhiteSpace(repo))
         {
             bound.Should().Be(repo);
         }
         var detail = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
         detail[0].GetProperty("repo").GetString().Should().Be(bound);
+        await SeedRunAsync(client, id, repo: "  ", reviewer: "late");
+        var participants = await client.GetFromJsonAsync<JsonElement>($"{runs}?runId={id}", ct);
+        participants
+            .EnumerateArray()
+            .Select(row => row.GetProperty("repo").GetString())
+            .Should()
+            .OnlyContain(name => name == bound);
+        body["repo"] = "  ";
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         body["repo"] = bound;
         (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
     }

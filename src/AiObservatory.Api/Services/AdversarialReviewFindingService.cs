@@ -206,7 +206,8 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
         }
         // Every run row that names a repo must agree with the submitted one; rows for different
         // reviewers are posted separately, so a disagreement among them is a real mismatch.
-        if (req.Repo is not null && runs.Any(r => r.Repo is not null && r.Repo != req.Repo.Trim()))
+        var repository = string.IsNullOrWhiteSpace(req.Repo) ? null : req.Repo.Trim();
+        if (repository != null && runs.Any(r => !string.IsNullOrWhiteSpace(r.Repo) && r.Repo != repository))
         {
             return Results.BadRequest("Repo does not match the run");
         }
@@ -215,7 +216,7 @@ public sealed partial class AdversarialReviewFindingService(IAdversarialReviewRe
         var rows = req.Findings!.Select(f => ToEntity(runId, f!, now)).ToList();
         try
         {
-            return await repo.ReplaceFindingsAsync(runId, rows, req.ContractVersion, req.Repo?.Trim(), ct)
+            return await repo.ReplaceFindingsAsync(runId, rows, req.ContractVersion, repository, ct)
                 ? Results.Ok(new { Findings = rows.Count })
                 : Results.NotFound();
         }
