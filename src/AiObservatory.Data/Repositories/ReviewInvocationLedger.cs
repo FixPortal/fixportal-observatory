@@ -448,7 +448,7 @@ public sealed class ReviewInvocationLedger(AiObservatoryDbContext db, IClock clo
                     write1h = m.HourlyWrites,
                     m.Context,
                     apiUsd = quote?.Quote.CostUsd,
-                    catalogObservedAt = catalog?.RetrievedAt.ToString(),
+                    catalogObservedAt = catalog?.LastObservation(row.OccurredAt.InUtc().Date).ToString(),
                     sourceId,
                     quote?.SnapshotId,
                     quote?.SnapshotHash,

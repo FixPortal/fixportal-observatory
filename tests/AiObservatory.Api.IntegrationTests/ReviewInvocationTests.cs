@@ -154,8 +154,7 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
         await CheckContextAndPartialLinesAsync(client, call, ct);
         // A backdated replacement seen after the call cannot evict the then-known quote.
         await InstallCatalogAsync(scope, FirstCatalog + Duration.FromDays(10), 1.50m, "updated", ct);
-        // Today reactivating the first catalog cannot change a call made after
-        // the second observation. The snapshot store keeps the original dates.
+        // Returning to the first price must preserve the intervening rate.
         var newer = call with
         {
             RunId = run + "-newer",
@@ -163,12 +162,32 @@ public class ReviewInvocationTests(FixedClockApiFactory fixture)
             OccurredAt = call.OccurredAt.AddDays(11),
         };
         (await client.PostAsJsonAsync(Route, newer, ct)).IsSuccessStatusCode.Should().BeTrue();
-        await InstallCatalogAsync(scope, FirstCatalog, 1.25m, "fixture", ct);
+        var revertedAt = FirstCatalog + Duration.FromDays(15);
+        await InstallCatalogAsync(scope, revertedAt, 1.25m, "fixture", ct);
         var afterReactivation = await client.GetFromJsonAsync<JsonElement>(
             $"{Route}?runId={newer.RunId}&from=2026-12-01&until=2027-01-01",
             ct
         );
         afterReactivation.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000254m);
+        var latest = call with
+        {
+            RunId = run + "-reverted",
+            InvocationId = Guid.NewGuid(),
+            OccurredAt = call.OccurredAt.AddDays(16),
+        };
+        (await client.PostAsJsonAsync(Route, latest, ct)).IsSuccessStatusCode.Should().BeTrue();
+        var reverted = await client.GetFromJsonAsync<JsonElement>(
+            $"{Route}?runId={latest.RunId}&from=2026-12-01&until=2027-01-01",
+            ct
+        );
+        reverted.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
+        reverted
+            .GetProperty("calls")[0]
+            .GetProperty("models")[0]
+            .GetProperty("catalogObservedAt")
+            .GetString()
+            .Should()
+            .Be(revertedAt.ToString());
         var retained = await client.GetFromJsonAsync<JsonElement>(query, ct);
         retained.GetProperty("knownUsd").GetDecimal().Should().Be(0.0000244m);
         retained
