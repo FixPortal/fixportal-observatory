@@ -162,7 +162,8 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
     private static (AdversarialReviewRun Winner, AdversarialReviewRun Loser) RaceParticipants(
         string runId,
         Instant recordedAt,
-        bool versioned
+        bool versioned,
+        bool sameModel
     )
     {
         var winner = new AdversarialReviewRun
@@ -188,7 +189,7 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             RunId = runId,
             Reviewer = winner.Reviewer,
             Role = winner.Role,
-            Model = "corrected-model",
+            Model = sameModel ? winner.Model : "corrected-model",
             Repo = versioned ? winner.Repo : "corrected-repo",
             Summary = "corrected-summary",
             InputTokens = 111,
@@ -205,9 +206,10 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_different_model_losing_an_insert_race_can_only_correct_a_legacy_row(bool versioned)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_versioned_insert_loser_can_only_correct_the_same_model(bool versioned, bool sameModel)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
@@ -227,7 +229,7 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             .SingleAsync(ct);
         var runId = $"race-{Guid.NewGuid():N}";
         var recordedAt = Instant.FromUtc(2026, 6, 27, 12, 0);
-        var (winner, loser) = RaceParticipants(runId, recordedAt, versioned);
+        var (winner, loser) = RaceParticipants(runId, recordedAt, versioned, sameModel);
         if (versioned)
         {
             await _repo.RecordRunAsync(Run(runId, "seed", "reviewer", "seed-model"), ct);
@@ -254,7 +256,7 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             {
                 result = await competing;
             };
-            if (versioned)
+            if (versioned && !sameModel)
             {
                 await finish.Should().ThrowAsync<ReviewContractConflictException>();
                 var stored = (await _repo.GetRunsAsync(runId, ct)).Single(r => r.Id == winner.Id);
@@ -266,7 +268,15 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             result.Existed.Should().BeTrue();
             result.Id.Should().Be(winner.Id);
             result.Id.Should().NotBe(loser.Id);
-            var row = (await _repo.GetRunsAsync(runId, ct)).Should().ContainSingle().Which;
+            var row = (await _repo.GetRunsAsync(runId, ct))
+                .Should()
+                .ContainSingle(r => r.Reviewer == winner.Reviewer)
+                .Which;
+            row.ContractVersion.Should().Be(versioned ? 2 : null);
+            row.FindingsCaptured.Should().Be(versioned);
+            row.IssuesRaised.Should().Be(versioned ? 0 : 8);
+            row.IssuesAccepted.Should().Be(versioned ? 0 : 4);
+            row.CostPerAcceptedFinding.Should().Be(versioned ? null : 3m);
             row.Id.Should().Be(winner.Id);
             row.RecordedAt.Should().Be(recordedAt);
             row.Should()
@@ -280,9 +290,6 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
                         loser.OutputTokens,
                         loser.CostUsd,
                         loser.ReviewDurationMs,
-                        loser.IssuesRaised,
-                        loser.IssuesAccepted,
-                        loser.CostPerAcceptedFinding,
                         loser.ChunkCount,
                     }
                 );
@@ -297,7 +304,11 @@ public class AdversarialReviewRepositoryTests : IAsyncLifetime
             await saveNext.Should().NotThrowAsync("the recovered context must not retry its failed Added participant");
             nextResult.Should().Be((next.Id, false));
             (await _repo.GetRunsAsync(next.RunId, ct)).Should().ContainSingle().Which.Id.Should().Be(next.Id);
-            (await _repo.GetRunsAsync(runId, ct)).Should().ContainSingle().Which.Id.Should().Be(winner.Id);
+            (await _repo.GetRunsAsync(runId, ct))
+                .Should()
+                .ContainSingle(r => r.Reviewer == winner.Reviewer)
+                .Which.Id.Should()
+                .Be(winner.Id);
         }
         finally
         {

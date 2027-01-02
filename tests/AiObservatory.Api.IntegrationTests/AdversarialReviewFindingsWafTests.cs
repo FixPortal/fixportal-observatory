@@ -150,6 +150,7 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
     [InlineData("different-model", 2, HttpStatusCode.Conflict)]
     [InlineData("GLM-5.3", 0, HttpStatusCode.Conflict)]
     [InlineData("glm-5.3", 2, HttpStatusCode.OK)]
+    [InlineData("glm-5.3", 0, HttpStatusCode.OK)]
     public async Task Versioned_usage_corrections_require_the_original_model(
         string model,
         int cost,
@@ -170,6 +171,8 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
             Reviewer = "zai",
             Role = "reviewer",
             Model = model,
+            Summary = "Corrected",
+            ChunkCount = 3,
             InputTokens = 16,
             OutputTokens = 8,
             CostUsd = cost,
@@ -185,16 +188,22 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
             return;
         }
         var row = after[0];
-        row.GetProperty("costUsd").GetDecimal().Should().Be(2m);
-        row.GetProperty("inputTokens").GetInt64().Should().Be(16);
-        row.GetProperty("outputTokens").GetInt64().Should().Be(8);
+        row.GetProperty("summary").GetString().Should().Be("Corrected");
+        row.GetProperty("chunkCount").GetInt32().Should().Be(3);
+        row.GetProperty("costUsd").GetDecimal().Should().Be(cost == 0 ? 1m : 2m);
+        row.GetProperty("inputTokens").GetInt64().Should().Be(cost == 0 ? 1 : 16);
+        row.GetProperty("outputTokens").GetInt64().Should().Be(cost == 0 ? 1 : 8);
         row.GetProperty("reviewDurationMs").GetInt64().Should().Be(100);
         row.GetProperty("issuesAccepted").GetInt32().Should().Be(1);
-        row.GetProperty("costPerAcceptedFinding").GetDecimal().Should().Be(2m);
+        row.GetProperty("costPerAcceptedFinding").GetDecimal().Should().Be(cost == 0 ? 1m : 2m);
     }
 
-    [Fact]
-    public async Task A_judge_sharing_the_vendor_gets_no_credit_and_stale_detail_cannot_revive_a_deleted_run()
+    [Theory]
+    [InlineData("zai")]
+    [InlineData("other-vendor")]
+    public async Task A_judge_assessment_gets_no_raiser_credit_and_stale_detail_cannot_revive_a_deleted_run(
+        string vendor
+    )
     {
         var ct = TestContext.Current.CancellationToken;
         using var client = Factory.CreateAdminClient();
@@ -202,7 +211,7 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         await SeedRunAsync(client, id);
         var judge = new
         {
-            Reviewer = "zai",
+            Reviewer = vendor,
             Model = "judge",
             Role = "judge",
             RunId = id,
@@ -217,7 +226,19 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         const string runs = "/api/adversarial-review/runs";
         (await client.PostAsJsonAsync(runs, judge, ct)).IsSuccessStatusCode.Should().BeTrue();
         var body = VersionedBody(id);
+        body["findings"]![0]!["assessments"]!
+            .AsArray()
+            .Add(
+                new JsonObject
+                {
+                    ["reviewer"] = vendor,
+                    ["model"] = "judge",
+                    ["verdict"] = "agree",
+                }
+            );
         (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var detail = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
+        detail[0].GetProperty("assessments")[0].GetProperty("reviewer").GetString().Should().Be(vendor);
         var participants = await client.GetFromJsonAsync<JsonElement>($"{runs}?runId={id}", ct);
         var row = participants.EnumerateArray().Single(r => r.GetProperty("role").GetString() == "judge");
         row.GetProperty("issuesRaised").GetInt32().Should().Be(0);
@@ -225,6 +246,34 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         (await client.DeleteAsync($"{runs}/{id}", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await client.PostAsJsonAsync(runs, judge, ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Theory]
+    [InlineData("[\"private text\"]")]
+    [InlineData("null")]
+    [InlineData("{\"contractVersion\":null,")]
+    [InlineData("{\"contractVersion\":\"2\",")]
+    public async Task Invalid_wire_shapes_cannot_replace_detail(string prefix)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = Factory.CreateAdminClient();
+        var id = $"wire-{Guid.NewGuid():N}";
+        await SeedRunAsync(client, id);
+        var body = VersionedBody(id);
+        (await client.PostAsJsonAsync(FindingsRoute, body, ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        body.Remove("contractVersion");
+        body["findings"] = new JsonArray();
+        if (prefix.Contains("null", StringComparison.Ordinal))
+        {
+            body.Remove("population");
+        }
+        var json = prefix.StartsWith('{') ? prefix + body.ToJsonString()[1..] : prefix;
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        var response = await client.PostAsync(FindingsRoute, content, ct);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(ct)).Should().NotContain("private text");
+        var rows = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
+        rows.GetArrayLength().Should().Be(2);
     }
 
     [Theory]
@@ -237,6 +286,7 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
     [InlineData("population")]
     [InlineData("duplicate")]
     [InlineData("foreign")]
+    [InlineData("foreign-assessor")]
     public async Task Invalid_versioned_replacement_keeps_the_previous_set(string mutation)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -270,6 +320,18 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
             case "population":
                 body["population"] = "other";
                 break;
+            case "foreign-assessor":
+                finding["assessments"]!
+                    .AsArray()
+                    .Add(
+                        new JsonObject
+                        {
+                            ["reviewer"] = "absent",
+                            ["model"] = "other",
+                            ["verdict"] = "agree",
+                        }
+                    );
+                break;
             case "foreign":
                 finding["raisedBy"]![0]!["reviewer"] = "absent";
                 break;
@@ -285,7 +347,9 @@ public class AdversarialReviewFindingsWafTests(FixedClockApiFactory fixture)
         }
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         var response = await client.PostAsync(FindingsRoute, content, ct);
-        response.StatusCode.Should().Be(mutation == "foreign" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
+        response
+            .StatusCode.Should()
+            .Be(mutation is "foreign" or "foreign-assessor" ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync(ct)).Should().NotContain("private text");
         var rows = await client.GetFromJsonAsync<JsonElement>($"{FindingsRoute}?runId={id}", ct);
         rows.GetArrayLength().Should().Be(2);

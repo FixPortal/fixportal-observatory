@@ -104,6 +104,68 @@
       "runId": "empty",
       "recordedAt": "2026-10-05T12:00:00Z",
       "contractVersion": 2
+    },
+    {
+      "id": "known",
+      "reviewer": "vendor",
+      "model": "mixed-cost",
+      "role": "reviewer",
+      "repo": "example-app",
+      "summary": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "costUsd": 10,
+      "reviewDurationMs": 0,
+      "issuesRaised": 1,
+      "issuesAccepted": 0,
+      "costPerAcceptedFinding": null,
+      "costUnknown": false,
+      "chunkCount": null,
+      "findingsCaptured": true,
+      "runId": "known",
+      "recordedAt": "2026-10-05T12:00:00Z",
+      "contractVersion": 2
+    },
+    {
+      "id": "unknown",
+      "reviewer": "vendor",
+      "model": "mixed-cost",
+      "role": "reviewer",
+      "repo": "example-app",
+      "summary": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "costUsd": 0,
+      "reviewDurationMs": 0,
+      "issuesRaised": 2,
+      "issuesAccepted": 0,
+      "costPerAcceptedFinding": null,
+      "costUnknown": true,
+      "chunkCount": null,
+      "findingsCaptured": true,
+      "runId": "unknown",
+      "recordedAt": "2026-10-05T12:00:00Z",
+      "contractVersion": 2
+    },
+    {
+      "id": "legacy",
+      "reviewer": "vendor",
+      "model": "mixed-cost",
+      "role": "reviewer",
+      "repo": "example-app",
+      "summary": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "costUsd": 90,
+      "reviewDurationMs": 0,
+      "issuesRaised": 0,
+      "issuesAccepted": 0,
+      "costPerAcceptedFinding": null,
+      "costUnknown": false,
+      "chunkCount": null,
+      "findingsCaptured": false,
+      "runId": "legacy",
+      "recordedAt": "2026-10-05T12:00:00Z"
     }
   ],
   "findings": [
@@ -283,6 +345,51 @@
         {
           "reviewer": "vendor",
           "model": "dropped"
+        }
+      ],
+      "assessments": []
+    },
+    {
+      "runId": "known",
+      "repo": "example-app",
+      "chunkId": "single",
+      "findingId": "F1",
+      "severity": "medium",
+      "outcome": "retained-unverified",
+      "raisedBy": [
+        {
+          "reviewer": "vendor",
+          "model": "mixed-cost"
+        }
+      ],
+      "assessments": []
+    },
+    {
+      "runId": "unknown",
+      "repo": "example-app",
+      "chunkId": "single",
+      "findingId": "F1",
+      "severity": "medium",
+      "outcome": "retained-unverified",
+      "raisedBy": [
+        {
+          "reviewer": "vendor",
+          "model": "mixed-cost"
+        }
+      ],
+      "assessments": []
+    },
+    {
+      "runId": "unknown",
+      "repo": "example-app",
+      "chunkId": "single",
+      "findingId": "F2",
+      "severity": "medium",
+      "outcome": "retained-unverified",
+      "raisedBy": [
+        {
+          "reviewer": "vendor",
+          "model": "mixed-cost"
         }
       ],
       "assessments": []

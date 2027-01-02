@@ -158,7 +158,7 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     }
 #pragma warning restore S3776
 
-    // The original model owns the findings. A delayed post may correct usage only.
+    // The original model owns the findings. Corrections can update usage and run metadata.
     private Task<int> UpdateVersionedMetricsAsync(AdversarialReviewRun run, CancellationToken ct)
     {
         var participant = ctx.AdversarialReviewRuns.Where(r =>
@@ -169,6 +169,8 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
             return participant.ExecuteUpdateAsync(
                 s =>
                     s.SetProperty(r => r.ReviewDurationMs, run.ReviewDurationMs)
+                        .SetProperty(r => r.Summary, run.Summary)
+                        .SetProperty(r => r.ChunkCount, run.ChunkCount)
                         .SetProperty(r => r.InputTokens, r => r.CostUnknown ? run.InputTokens : r.InputTokens)
                         .SetProperty(r => r.OutputTokens, r => r.CostUnknown ? run.OutputTokens : r.OutputTokens),
                 ct
@@ -176,7 +178,9 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
         }
         return participant.ExecuteUpdateAsync(
             s =>
-                s.SetProperty(r => r.InputTokens, run.InputTokens)
+                s.SetProperty(r => r.Summary, run.Summary)
+                    .SetProperty(r => r.ChunkCount, run.ChunkCount)
+                    .SetProperty(r => r.InputTokens, run.InputTokens)
                     .SetProperty(r => r.OutputTokens, run.OutputTokens)
                     .SetProperty(r => r.CostUnknown, false)
                     .SetProperty(r => r.CostUsd, run.CostUsd)
@@ -402,7 +406,13 @@ public class AdversarialReviewRepository(AiObservatoryDbContext ctx) : IAdversar
     )
     {
         var vendors = rows.Where(r => r.Role == "reviewer").Select(r => r.Reviewer).ToHashSet(StringComparer.Ordinal);
-        if (vendors.Count == 0 || findings.SelectMany(f => f.Participants).Any(p => !vendors.Contains(p.Reviewer)))
+        var participants = rows.Select(r => r.Reviewer).ToHashSet(StringComparer.Ordinal);
+        if (
+            vendors.Count == 0
+            || findings
+                .SelectMany(f => f.Participants)
+                .Any(p => !(p.Kind == "raiser" ? vendors : participants).Contains(p.Reviewer))
+        )
         {
             throw new ReviewContractConflictException();
         }

@@ -60,6 +60,21 @@
     "costPerUniqueRetained": 0.04
   },
   {
+    "key": "mixed-cost",
+    "raised": 3,
+    "accepted": 0,
+    "retainedUnverified": 3,
+    "uniqueUnverified": 3,
+    "refuted": 0,
+    "dropped": 0,
+    "indeterminate": 0,
+    "acceptanceRate": 0,
+    "falsePositiveRate": null,
+    "verificationCoverage": 0,
+    "costPerUnique": null,
+    "costPerUniqueRetained": 10
+  },
+  {
     "key": "pair",
     "raised": 2,
     "accepted": 1,

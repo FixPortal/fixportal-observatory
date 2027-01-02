@@ -260,7 +260,7 @@ The server stores cost per accepted finding as cost divided by accepted, or none
 
 A participant is identified by run id, reviewer and role. Posting the same participant again corrects the row in place and returns `200` with `Updated: true` (a new row returns `201`). The recorded time is preserved, so a corrected run keeps its place in time. Two details of a correction:
 
-- Repo and summary are replaced by what the new request carries, including none.
+- Summary and chunk count are replaced by what the new request carries, including none. Legacy rows also replace the repository. A versioned run keeps its first named repository.
 - An incoming unknown cost never overwrites a known cost. A late placeholder post therefore cannot erase a measured figure; the model and token counts that the cost was measured with are kept alongside it.
 
 ### Finding fields
@@ -269,7 +269,7 @@ For version 2, include `"contractVersion": 2` and `"population": "pooled-phase1"
 
 Use `accepted` for a retained claim confirmed independently on its final revision. An uncontested Medium or Low explicitly exempt from checking and never checked is `retained-unverified`. A returned inconclusive check is `indeterminate`. If a required check is missing or evidence conflicts, hold the detail. Keep participant and usage delivery independent. Exemptions create no expected verifier call. The invocation comparison counts accepted and refuted findings by representative chunk. Batched or cross-chunk verification can still explain a gap.
 
-Deploy readers and API first. Refresh open tabs before enabling v2 producers. A legacy reader may misclassify an exemption. A versioned submission sets the run contract even for an empty array. The server counts each distinct finding once per raising vendor and credits only accepted findings as accepted. Subsequent participant updates preserve those counts. Changing a participant's model returns `409`. The first repository named for a versioned run binds later submissions. Correct the entire set with another v2 submission. An unversioned replacement returns `409` after v2. Do not downgrade the server while versioned runs exist.
+Deploy readers and API first. Refresh open tabs before enabling v2 producers. A legacy reader may misclassify an exemption. A versioned submission sets the run contract even for an empty array. The server counts each distinct finding once per raising vendor and credits only accepted findings as accepted. Each raising vendor needs a reviewer row. Assessors may have any participant role in the run. Subsequent participant updates preserve those counts. Changing a participant's model returns `409`. The first repository named for a versioned run binds later submissions. Correct the entire set with another v2 submission. An unversioned replacement returns `409` after v2. Do not downgrade the server while versioned runs exist.
 
 `POST /api/adversarial-review/findings` takes `runId`, an optional `repo`, and a `findings` array. It replaces the run's entire finding set in one transaction, so re-posting after a re-aggregation leaves no stale rows. An explicit empty array records zero findings in scope. Other stages can still discover issues. The run must already exist (`404` otherwise), and a `repo` that disagrees with the run rows is rejected.
 

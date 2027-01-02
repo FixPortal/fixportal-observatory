@@ -229,7 +229,7 @@ public sealed class SeatCostOutlierRule : SeatRuleBase
                         new SuggestionFigure("Unique retained without verification", seat.UniqueUnverified, "findings"),
                         new SuggestionFigure(
                             "Cost per unique accepted catch",
-                            seat.CostPerUnique is decimal verified ? Math.Round(verified, 4) : "Unavailable",
+                            seat.CostPerUnique is { } verified ? Math.Round(verified, 4) : "Unavailable",
                             "USD"
                         ),
                         new SuggestionFigure("Peers compared", peers.Count, "seats")
